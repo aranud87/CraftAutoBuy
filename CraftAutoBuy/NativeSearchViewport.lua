@@ -5,24 +5,28 @@ ns.NativeSearchViewport = Viewport
 local installed
 -- Expanding the real list makes Blizzard acquire every row that fits.
 -- Keep native virtualization on long lists instead of allocating all recipes.
--- Worst case: 3200 units of rows (about 150 recipes), all re-initialized by
--- Blizzard after each craft (ScrollBoxListView.lua:692-760).
+-- Worst case: 3200 units of rows (at most 150 recipes of 21 units under one
+-- header), all re-initialized by Blizzard after each craft
+-- (ScrollBoxListView.lua:692-760).
 local maxExtent = 3200
--- The real list is only resized through its anchors (SetAllPoints): a row
--- reads its own width when Blizzard initializes it and sizes its name from it
--- (Blizzard_ProfessionsRecipeList.lua:347-352).
+-- The real list is only enlarged through its anchors (SetAllPoints); leaving
+-- gives its own size back. A row reads its width when Blizzard initializes it
+-- and sizes its name from it (Blizzard_ProfessionsRecipeList.lua:349-353).
 
-local function wheelStep(box)
-    -- Native wheel: Saturate(panExtentPercentage * wheelPanScalar) of the range
-    -- (ScrollController.lua:152-154). Fields only: GetPanExtent() would create
-    -- Blizzard's panExtent cache from add-on code (ScrollBoxListView.lua:646-655).
-    local percentage, scalar = box.GetPanExtentPercentage and box:GetPanExtentPercentage(), box.wheelPanScalar
-    local range = box.GetDerivedScrollRange and box:GetDerivedScrollRange()
-    if type(percentage) == "number" and type(scalar) == "number" and type(range) == "number" then
-        local step = math.min(1, percentage * scalar) * range
-        if step >= 1 then return step end
+local function wheelStep(box, previous)
+    -- One native notch moves (panExtent + spacing) * wheelPanScalar, capped by
+    -- the scroll range (ScrollController.lua:152-154, ScrollBoxListView.lua:
+    -- 646-670). The view computes panExtent once, so the step does not depend
+    -- on the search or on CAB's frame. Fields only: GetPanExtent() would create
+    -- that cache from add-on code.
+    local view = box.GetView and box:GetView()
+    local pan, scalar = view and view.panExtent, box.wheelPanScalar
+    local padding = view and view.padding
+    local spacing = type(padding) == "table" and padding.spacing or 0
+    if type(pan) == "number" and pan > 0 and type(scalar) == "number" and scalar > 0 and type(spacing) == "number" then
+        return (pan + spacing) * scalar
     end
-    return nil
+    return previous
 end
 
 local function anchorLike(frame, points)
@@ -71,7 +75,8 @@ local function enter(state, extent)
     state.saved = saved
     -- Same distance per wheel notch as the native list (the template would
     -- otherwise move half of its height).
-    if state.clip.ScrollBar then state.clip.ScrollBar.scrollStep = wheelStep(box) end
+    state.step = wheelStep(box, state.step)
+    if state.clip.ScrollBar then state.clip.ScrollBar.scrollStep = state.step end
     state.clip:SetSize(saved.width, saved.height)
     anchorLike(state.clip, saved.points)
     state.content:SetSize(saved.width, extent)

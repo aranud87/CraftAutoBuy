@@ -5,10 +5,11 @@
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
 Version **1.5.1-beta.3**.
 
-When you reopen a profession, Blizzard selects the recipe. While you search,
-CAB keeps your place in the list after crafting. The rows, recipes and buttons
-are Blizzard’s own. With a gamepad or a very long list of results, the list
-scrolls as it does in the standard profession window.
+When you reopen a profession, Blizzard selects the recipe. When a search is
+longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
+scrolls the native recipe list inside its own frame, so the list stays on the
+same row after crafting. A longer search, gamepad mode, or the first craft after
+opening a recipe from a link can still bring the list back to the top.
 
 On a newer Forever **1.60.1** build with the same interface, CAB can show a
 provisional catalogue while your profession windows are closed. It displays the
@@ -70,10 +71,12 @@ for CAB to read the slot again.
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
 dans **World of Warcraft: Forever**. Version **1.5.1-beta.3**.
 
-À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une recherche,
-CAB conserve la position dans la liste après une fabrication. Les lignes, les
-recettes et leurs boutons sont ceux de Blizzard. Pour les très longues listes
-de résultats et à la manette, le défilement suit le comportement de Blizzard.
+À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
+recherche qui dépasse la liste visible sans excéder environ 150 recettes,
+CraftAutoBuy fait défiler la liste native dans son propre cadre : après une
+fabrication, la liste reste à la même ligne. Pour une recherche plus longue,
+en mode manette, ou à la première fabrication qui suit l’ouverture d’une
+recette par un lien, elle peut encore revenir en haut.
 
 Sur un nouveau build de Forever **1.60.1** qui conserve la même interface,
 CAB peut afficher un catalogue provisoire quand vos métiers sont fermés.
