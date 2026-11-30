@@ -723,6 +723,18 @@ function NativeUI.Install()
     return true
 end
 
+local queuedScroll
+
+local function refreshQueuedRows()
+    local scroll = queuedScroll
+    queuedScroll = nil
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    if scroll and page and page.RecipeList and page.RecipeList.ScrollBox == scroll
+        and scroll:IsVisible() and active() then
+        scroll:ForEachFrame(attachRow)
+    end
+end
+
 function NativeUI.Refresh()
     context = nil
     if not combatLayout() then
@@ -732,6 +744,7 @@ function NativeUI.Refresh()
         end
     end
     if not active() then
+        queuedScroll = nil
         for row, state in pairs(rowStates) do restoreRow(row, state) end
         for slot, state in pairs(slotStates) do restoreSlot(slot, state) end
         reflowSlots()
@@ -739,8 +752,24 @@ function NativeUI.Refresh()
     end
     local form = ns.API.GetForm()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-    if not form or not page or (page.IsShown and not page:IsShown()) then return end
+    if not form or not page or (page.IsShown and not page:IsShown()) then
+        queuedScroll = nil
+        return
+    end
     local scroll = page.RecipeList and page.RecipeList.ScrollBox
-    if scroll and scroll.ForEachFrame then scroll:ForEachFrame(attachRow) end
+    if scroll and scroll.ForEachFrame then
+        -- Starting a craft updates the job several times before WoW draws again.
+        -- Paint the expanded list once with the latest counts. The form and
+        -- action controls still refresh immediately at each transition.
+        if ns.NativeSearchViewport and ns.NativeSearchViewport.IsExpanded(scroll) and C_Timer and C_Timer.After then
+            if queuedScroll ~= scroll then
+                queuedScroll = scroll
+                C_Timer.After(0, refreshQueuedRows)
+            end
+        else
+            queuedScroll = nil
+            scroll:ForEachFrame(attachRow)
+        end
+    end
     updateSlots(form)
 end

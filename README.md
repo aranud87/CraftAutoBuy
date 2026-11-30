@@ -10,6 +10,8 @@ longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
 scrolls the native recipe list inside its own frame, so the list stays on the
 same row after crafting. A longer search, gamepad mode, or the first craft after
 opening a recipe from a link can still bring the list back to the top.
+CraftAutoBuy groups count updates for filtered recipes. Brief pauses can still
+occur during crafting, including when the search field is empty.
 
 On a newer Forever **1.60.1** build with the same interface, CAB can show a
 provisional catalogue while your profession windows are closed. It displays the
@@ -77,6 +79,8 @@ CraftAutoBuy fait défiler la liste native dans son propre cadre : après une
 fabrication, la liste reste à la même ligne. Pour une recherche plus longue,
 en mode manette, ou à la première fabrication qui suit l’ouverture d’une
 recette par un lien, elle peut encore revenir en haut.
+CraftAutoBuy regroupe les mises à jour des compteurs de la liste filtrée.
+De brèves saccades peuvent encore survenir pendant la fabrication, même avec la recherche vide.
 
 Sur un nouveau build de Forever **1.60.1** qui conserve la même interface,
 CAB peut afficher un catalogue provisoire quand vos métiers sont fermés.

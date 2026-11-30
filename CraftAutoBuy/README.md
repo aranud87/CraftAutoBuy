@@ -8,6 +8,8 @@ CraftAutoBuy fait défiler la liste native dans son propre cadre : après une
 fabrication, la liste reste à la même ligne. Pour une recherche plus longue,
 en mode manette, ou à la première fabrication qui suit l’ouverture d’une
 recette par un lien, elle peut encore revenir en haut.
+CraftAutoBuy regroupe les mises à jour des compteurs de la liste filtrée.
+De brèves saccades peuvent encore survenir pendant la fabrication, même avec la recherche vide.
 
 Lorsque deux modes d’achat sont possibles, **Acheter** ouvre leur devis :
 **Acheter sans utiliser la banque** tient compte des sacs seuls ;

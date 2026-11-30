@@ -3,6 +3,9 @@ local Viewport = {}
 ns.NativeSearchViewport = Viewport
 
 local installed
+function Viewport.IsExpanded(box)
+    return installed and installed.box == box and installed.saved ~= nil
+end
 -- A one-unit FontString can be reported as 0.999999 or 1.000001 at UI scale.
 local collapsedWidth = 1.01
 
@@ -90,8 +93,8 @@ local function createViewport(state)
         updateArrows(self)
     end)
     slider:Hide()
-    slider:SetPoint("TOPLEFT", clip, "TOPRIGHT", 1, -15)
-    slider:SetPoint("BOTTOMLEFT", clip, "BOTTOMRIGHT", 1, 15)
+    slider:SetPoint("TOPLEFT", clip, "TOPRIGHT", 0, -15)
+    slider:SetPoint("BOTTOMLEFT", clip, "BOTTOMRIGHT", 0, 15)
 
     local function onWheel(_, delta)
         local step = slider.scrollStep or slider:GetHeight() / 2
@@ -101,6 +104,10 @@ local function createViewport(state)
     clip:SetScript("OnMouseWheel", onWheel)
     slider:EnableMouseWheel(true)
     slider:SetScript("OnMouseWheel", onWheel)
+    for _, arrow in ipairs({slider.ScrollUpButton, slider.ScrollDownButton}) do
+        arrow:EnableMouseWheel(true)
+        arrow:SetScript("OnMouseWheel", onWheel)
+    end
 
     -- Keep the two read-only measurements used by the in-game MV macro.
     function clip:GetVerticalScroll() return slider:GetValue() end
