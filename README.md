@@ -3,7 +3,12 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.5.0**.
+Version **1.5.1-beta.3**.
+
+When you reopen a profession, Blizzard selects the recipe. While you search,
+CAB keeps your place in the list after crafting. The rows, recipes and buttons
+are Blizzard’s own. With a gamepad or a very long list of results, the list
+scrolls as it does in the standard profession window.
 
 On a newer Forever **1.60.1** build with the same interface, CAB can show a
 provisional catalogue while your profession windows are closed. It displays the
@@ -63,7 +68,12 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. Version **1.5.0**.
+dans **World of Warcraft: Forever**. Version **1.5.1-beta.3**.
+
+À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une recherche,
+CAB conserve la position dans la liste après une fabrication. Les lignes, les
+recettes et leurs boutons sont ceux de Blizzard. Pour les très longues listes
+de résultats et à la manette, le défilement suit le comportement de Blizzard.
 
 Sur un nouveau build de Forever **1.60.1** qui conserve la même interface,
 CAB peut afficher un catalogue provisoire quand vos métiers sont fermés.

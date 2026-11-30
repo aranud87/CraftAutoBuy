@@ -1441,7 +1441,6 @@ end
 function UI.Show()
     if ns.Sidebar and ns.Sidebar.IsGamepadMode and ns.Sidebar.IsGamepadMode() then return false end
     if not UI.Install() then return false end
-    if ns.NativeUI and ns.NativeUI.CancelBookRecipeRestore then ns.NativeUI.CancelBookRecipeRestore() end
     if ns.Bootstrap then ns.Bootstrap.Wake() end
     local previousPage
     if ns.StockUI and ns.StockUI.IsActive() then previousPage = ns.StockUI.NativeTabSelected() end

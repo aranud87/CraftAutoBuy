@@ -1,6 +1,11 @@
 # CraftAutoBuy
 
-**Version 1.5.0 pour WoW Forever.**
+**Version 1.5.1-beta.3 pour WoW Forever.**
+
+À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une recherche,
+CAB conserve la position dans la liste après une fabrication. Les lignes, les
+recettes et leurs boutons sont ceux de Blizzard. Pour les très longues listes
+de résultats et à la manette, le défilement suit le comportement de Blizzard.
 
 Lorsque deux modes d’achat sont possibles, **Acheter** ouvre leur devis :
 **Acheter sans utiliser la banque** tient compte des sacs seuls ;

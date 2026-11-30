@@ -629,152 +629,13 @@ local function updateSlots(form)
     reflowSlots()
 end
 
-local function sameNativeRow(a, b)
-    if a.recipeInfo then
-        return b.recipeInfo and a.recipeInfo.recipeID == b.recipeInfo.recipeID
-            and a.recipeInfo.favoritesInstance == b.recipeInfo.favoritesInstance
-    end
-    if a.categoryInfo then
-        return b.categoryInfo and a.categoryInfo.categoryID == b.categoryInfo.categoryID
-            and a.categoryInfo.unlearned == b.categoryInfo.unlearned and a.group == b.group
-    end
-    return (a.topPadding and b.topPadding) or (a.bottomPadding and b.bottomPadding)
-        or (a.isDivider and b.isDivider and a.dividerHeight == b.dividerHeight)
-end
-
--- Closing the book resets CraftingPage.professionInfo. Its next Init can select
--- the first row even when the player is reopening the same profession.
-local closedRecipe, pendingRecipe
-
-function NativeUI.CancelBookRecipeRestore()
-    pendingRecipe = nil
-end
-
-local function restoreNativeSelection(page)
-    if not pendingRecipe then return end
-    local profession = page.professionInfo
-    if not profession or not page.RecipeList:IsVisible() then return end
-    local saved = pendingRecipe
-    if profession.openRecipeID or profession.professionID ~= saved.professionID or combatLayout()
-        or ns.catalogueActive or ns.stockActive or ns.job or ns.pendingStart or ns.bankConfirmation
-        or (ns.Merchant and ns.Merchant.IsBusy()) or (ns.BankTransfer and ns.BankTransfer.IsBusy())
-        or (ns.Sidebar and ns.Sidebar.IsGamepadMode and ns.Sidebar.IsGamepadMode()) then
-        pendingRecipe = nil
-        return
-    end
-    local own, reason = ns.API.IsOwnProfession()
-    if not own then
-        -- A linked/guild/NPC book is an explicit change of source. Never
-        -- carry this pending selection across it to a later personal book.
-        if reason == L.OPEN_OWN_PROFESSION then pendingRecipe = nil end
-        return
-    end
-    local list = page.RecipeList
-    local provider = list.ScrollBox:GetDataProvider()
-    if not provider or not provider.FindElementDataByPredicate then return end
-    pendingRecipe = nil
-    if list:GetPreviousRecipeID() == saved.recipeID then return end
-    -- A changed filter or a collapsed category may have removed the row.
-    -- The current tree also supplies the exact recipeInfo expected by the list.
-    local row = provider:FindElementDataByPredicate(function(node)
-        local info = node:GetData().recipeInfo
-        return info and info.recipeID == saved.recipeID
-    end, true)
-    if row then list:SelectRecipe(row:GetData().recipeInfo, true) end
-end
-
-function NativeUI.RestoreBookRecipe()
-    pendingRecipe = closedRecipe
-    if pendingRecipe then restoreNativeSelection(ProfessionsFrame.CraftingPage) end
-end
-
-local function rememberNativeSelection(book, page, list)
-    if not (book.HookScript and page.Init and list.GetPreviousRecipeID and list.IsVisible
-        and list.SelectRecipe and list.ScrollBox.GetDataProvider) then return end
-    book:HookScript("OnHide", function()
-        closedRecipe, pendingRecipe = nil, nil
-        local profession = book.professionInfo
-        if not profession or not page:IsShown() then return end
-        local id = list:GetPreviousRecipeID()
-        if type(id) == "number" and not (issecretvalue and issecretvalue(id)) and id > 0 then
-            closedRecipe = {professionID = profession.professionID, recipeID = id}
-        end
-    end)
-    if EventRegistry and EventRegistry.RegisterCallback then
-        -- Forever fires this for an actual recipe click before changing the
-        -- selection. Its automatic first-row selection emits no such event.
-        EventRegistry:RegisterCallback("ProfessionsDebug.CraftingRecipeListRecipeClicked", function(_, _, button)
-            if button == "LeftButton" then NativeUI.CancelBookRecipeRestore() end
-        end, page)
-    end
-    hooksecurefunc(page, "Init", restoreNativeSelection)
-end
-
-local function sameSearchResults(before, after)
-    if not before or not after or not before.Enumerate or not after.Enumerate then return false end
-    -- Forever rebuilds the tree even when only reagent counts have changed.
-    -- Walk the visible rows in lockstep; collapsed children occupy no space.
-    local nextRow, rows, index = after:Enumerate(nil, nil, true)
-    for _, node in before:Enumerate(nil, nil, true) do
-        local other
-        index, other = nextRow(rows, index)
-        if not other or not sameNativeRow(node:GetData(), other:GetData()) then return false end
-    end
-    return nextRow(rows, index) == nil
-end
-
-local function keepNativeSearchPosition(page, scroll)
-    local list = page.RecipeList
-    local search = list.SearchBox
-    local event = ScrollBoxListMixin and ScrollBoxListMixin.Event and ScrollBoxListMixin.Event.OnDataProviderReassigned
-    if not (search and search.GetText and list.IsVisible and list.HookScript and event and scroll.RegisterCallback
-        and scroll.GetDataProvider and scroll.SetDataProvider and scroll.GetScrollPercentage and scroll.SetScrollPercentage) then return end
-
-    local previous, previousText, previousProfession, restore
-    local function remember()
-        restore = nil
-        local info = page.professionInfo
-        local text = search:GetText()
-        if not info or not info.professionID or not text or text == "" or not list:IsVisible() or not active() then
-            previous = nil
-            return
-        end
-        local provider = scroll:GetDataProvider()
-        local position = scroll:GetScrollPercentage()
-        if not info.openRecipeID and text == previousText and info.professionID == previousProfession
-            and position > 0 and sameSearchResults(previous, provider) then
-            restore = position
-        end
-        previous, previousText, previousProfession = provider, text, info.professionID
-    end
-
-    -- SetDataProvider announces the new tree before resetting the scroll to
-    -- zero. Sample at that instant so wheel and scrollbar edits always win.
-    scroll:RegisterCallback(event, remember, NativeUI)
-    hooksecurefunc(scroll, "SetDataProvider", function(self, provider, retain)
-        local position = restore
-        restore = nil
-        if position and not retain and provider == previous and self:GetScrollPercentage() == 0 then
-            self:SetScrollPercentage(position, true)
-        end
-    end)
-    list:HookScript("OnHide", function() previous, restore = nil, nil end)
-    -- A return from the CAB tab can reveal the existing tree without
-    -- assigning a new provider before the player's first recipe selection.
-    if list.SelectRecipe then
-        hooksecurefunc(list, "SelectRecipe", function()
-            if not previous then remember() end
-        end)
-    end
-    if scroll.GetView and scroll:GetView() then remember() end
-end
-
 function NativeUI.Install()
     if not hooksecurefunc or not ns.API then return false end
     local form = ns.API.GetForm()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
     local scroll = page and page.RecipeList and page.RecipeList.ScrollBox
     if not form or not scroll then return false end
+    if ns.NativeSearchViewport then ns.NativeSearchViewport.Install(page, active) end
     if not layoutHooked and Professions and type(Professions.LayoutReagentSlots) == "function" then
         layoutHooked = true
         hooksecurefunc(Professions, "LayoutReagentSlots", function(slots, container, ...)
@@ -801,8 +662,6 @@ function NativeUI.Install()
     end
     if not installedScrollBoxes[scroll] then
         installedScrollBoxes[scroll] = true
-        rememberNativeSelection(ProfessionsFrame, page, page.RecipeList)
-        keepNativeSearchPosition(page, scroll)
         if ScrollUtil and ScrollUtil.AddInitializedFrameCallback then
             ScrollUtil.AddInitializedFrameCallback(scroll, function(_, row) attachRow(row) end, NativeUI, false)
         elseif scroll.HookScript then

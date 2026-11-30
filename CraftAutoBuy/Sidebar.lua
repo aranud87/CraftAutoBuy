@@ -34,10 +34,10 @@ local function restoreBookPage()
         or (ns.Merchant and ns.Merchant.IsBusy())
         or (ns.BankTransfer and ns.BankTransfer.IsBusy()) then return end
     local page = CraftAutoBuyDB and CraftAutoBuyDB.lastBookPage
+    -- Let the native page select its recipe. Replaying SelectRecipe here can
+    -- taint the recipe info that Blizzard later reads while updating bag items.
     if page == "catalogue" and ns.UI then ns.UI.Show()
     elseif page == "stock" and ns.StockUI then ns.StockUI.Show()
-    elseif page == "profession" and ns.NativeUI and ns.NativeUI.RestoreBookRecipe then
-        ns.NativeUI.RestoreBookRecipe()
     end
 end
 
@@ -131,7 +131,6 @@ local function attachNativeTab(nativeTab)
     -- without mistaking RefreshRightTabs for a request to leave the catalogue.
     postHook(nativeTab, "OnClick", function()
         restoreCatalogue, restoreStock, inputFailed = nil, nil, nil
-        if ns.NativeUI and ns.NativeUI.CancelBookRecipeRestore then ns.NativeUI.CancelBookRecipeRestore() end
         local wasCustom = ns.catalogueActive or ns.stockActive
         if ns.UI and ns.UI.NativeTabSelected then ns.UI.NativeTabSelected() end
         if ns.StockUI and ns.StockUI.NativeTabSelected then ns.StockUI.NativeTabSelected() end
