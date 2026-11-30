@@ -31,7 +31,11 @@ local function snapshot()
         local inventory, bank
         if ns.Bank then inventory, bank = ns.Bank.Snapshot(ns.recipes)
         else inventory = ns.API.Inventory(ns.recipes) end
+        -- One validated producer index per snapshot, as the catalogue rebuild
+        -- does (Catalogue.lua:774): each row's maximum would otherwise copy
+        -- the whole profession again. A new scan or refresh makes a new one.
         context = {recipes = ns.recipes, key = ns.professionKey,
+            prepared = ns.Planner.Prepare and ns.Planner.Prepare(ns.recipes) or nil,
             limits = ns.API.RecipeLimits and ns.API.RecipeLimits(ns.professionKey),
             inventory = inventory, bank = bank, counts = {}, bankMessages = {}, needsBank = {}, projections = {}}
     end
@@ -103,13 +107,15 @@ end
 -- always uses the full planner, which reserves shared materials exactly once.
 -- Vendor potential is real stock plus the selected plan's total purchases,
 -- including intermediate recipes. The denominator remains a per-craft need.
-function NativeUI.Project(recipeID, recipes, inventory, vendors, crafts, purchaseQuantities, bank, limits)
+-- prepared (optional): Planner.Prepare(recipes), taken from the same map.
+function NativeUI.Project(recipeID, recipes, inventory, vendors, crafts, purchaseQuantities, bank, limits, prepared)
     local recipe = recipes[recipeID]
     if not recipe or recipe.supported == false then return nil end
-    local maximum, maximumPlan = ns.Planner.MaxCrafts(recipes, inventory, vendors, recipeID, LIMIT, bank, limits)
+    local planned = prepared or recipes
+    local maximum, maximumPlan = ns.Planner.MaxCrafts(planned, inventory, vendors, recipeID, LIMIT, bank, limits)
     crafts = crafts == nil and math.max(maximum, 1) or crafts
     local plan = crafts == math.max(maximum, 1) and maximumPlan
-        or ns.Planner.Plan(recipes, inventory, vendors, recipeID, crafts, bank, limits)
+        or ns.Planner.Plan(planned, inventory, vendors, recipeID, crafts, bank, limits)
     if not purchaseQuantities and ns.Merchant and ns.Merchant.Quote then
         purchaseQuantities = ns.Merchant.Quote(plan.purchases).purchaseQuantities
     end
@@ -157,14 +163,15 @@ local function recipeCount(id)
     if not recipe or recipe.supported == false or recipe.hasOptionalSlots then return nil end
     if current.counts[id] == nil then
         local inventory, bank = recipeStock(current, id)
-        local count, plan = ns.Planner.MaxCrafts(current.recipes, inventory, ns.vendorItems, id, LIMIT, bank, current.limits)
+        local planned = current.prepared or current.recipes
+        local count, plan = ns.Planner.MaxCrafts(planned, inventory, ns.vendorItems, id, LIMIT, bank, current.limits)
         current.counts[id] = count
         if plan and next(plan.bankWithdrawals or {}) then
             current.bankMessages[id] = ns.Bank and ns.Bank.Message(plan) or L.BANK_NOTICE
             -- The preferred plan can withdraw vials or an intermediate even
             -- though bags + PNJ can make the same displayed quantity. Blue
             -- describes a necessary withdrawal, not that preference.
-            local bagsPlan = ns.Planner.Plan(current.recipes, inventory, ns.vendorItems, id, count, nil, current.limits)
+            local bagsPlan = ns.Planner.Plan(planned, inventory, ns.vendorItems, id, count, nil, current.limits)
             current.needsBank[id] = not bagsPlan.craftable
         end
     end
@@ -200,7 +207,7 @@ local function projection(id)
     if not cached or cached.crafts ~= crafts then
         local inventory, bank = recipeStock(current, id)
         cached = {crafts = crafts, data = NativeUI.Project(id, current.recipes, inventory, ns.vendorItems, crafts,
-            quote and quote.purchaseQuantities, bank, current.limits)}
+            quote and quote.purchaseQuantities, bank, current.limits, current.prepared)}
         current.projections[id] = cached
     end
     return cached.data
