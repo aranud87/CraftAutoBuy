@@ -229,7 +229,54 @@ local function restoreRow(row, state)
     state.appliedLabel, state.appliedCount, state.appliedWidth, state.potential, state.bankMessage, state.needsBank = nil, nil, nil, nil, nil, nil
 end
 
-local function applyRow(row, nativeCountUpdated)
+local function publicWidth(value)
+    if type(value) == "number" and not (issecretvalue and issecretvalue(value)) then return value end
+end
+
+local function shownWidth(region, measure)
+    local shown = region:IsShown()
+    if issecretvalue and issecretvalue(shown) then return end
+    if not shown then return 0 end
+    return publicWidth(measure(region))
+end
+
+-- A newly acquired recipe can run Blizzard's Init before its row has a usable
+-- width. Only its FontString needs laying out again once the anchors resolve.
+local function repairLabelWidth(row, collapsedWidth)
+    local state, label, count = rowStates[row], row.Label, row.Count
+    if not state or not row.SkillUps or not row.LockedIcon or not label.GetUnboundedStringWidth then return end
+    local shown, text = row:IsShown(), label:GetText()
+    if issecretvalue and (issecretvalue(shown) or issecretvalue(text)) then return end
+    if not shown or type(text) ~= "string" or not text:find("%S") or text:match("^|c%x%x%x%x%x%x%x%x%s*|r$") then return end
+    local current, rowWidth = publicWidth(label:GetWidth()), publicWidth(row:GetWidth())
+    if not current or current > collapsedWidth or not rowWidth then return end
+    if rowWidth <= collapsedWidth then return true end -- try after the next layout
+
+    local ink = publicWidth(label:GetUnboundedStringWidth())
+    local skill = publicWidth(row.SkillUps:GetWidth())
+    local locked = shownWidth(row.LockedIcon, row.LockedIcon.GetWidth)
+    local countWidth = shownWidth(count, count.GetStringWidth)
+    if not ink or ink <= collapsedWidth or not skill or not locked or not countWidth then return end
+    local available = rowWidth - skill - locked - 10
+    local nativeCount = countWidth
+    if state.appliedCount then
+        -- Restore the width for Blizzard's own count when CAB's count goes away.
+        if issecretvalue and (issecretvalue(state.countShown) or issecretvalue(state.count)) then return end
+        nativeCount = 0
+        if state.countShown and state.count then
+            nativeCount = publicWidth(count:GetUnboundedStringWidthForText(state.count))
+            if not nativeCount then return end
+        end
+    end
+    local nativeWidth = math.min(ink, available - nativeCount)
+    local fitted = state.appliedCount and math.min(nativeWidth, available - countWidth - 4) or nativeWidth
+    if fitted <= collapsedWidth then return end
+    label:SetWidth(fitted)
+    state.width = nativeWidth
+    if state.appliedCount then state.appliedWidth = publicWidth(label:GetWidth()) end
+end
+
+local function applyRow(row, nativeCountUpdated, initialized)
     if not row or not row.Label or not row.Count then return end
     local state = rowStates[row]
     if not state then return end
@@ -239,6 +286,7 @@ local function applyRow(row, nativeCountUpdated)
         state.count, state.countShown = count, row.Count:IsShown()
     end
     if row.Label.GetWidth and row.Label:GetWidth() ~= state.appliedWidth then state.width = row.Label:GetWidth() end
+    if ns.NativeSearchViewport then ns.NativeSearchViewport.CheckLabelAfterLayout(row, initialized) end
     local id = rowRecipeID(row)
     local potential, bankMessage, needsBank
     if id then potential, bankMessage, needsBank = recipeCount(id) end
@@ -286,14 +334,14 @@ local function addTooltipLines(row, direct, potential, bankMessage, needsBank)
     GameTooltip:Show()
 end
 
-local function attachRow(row)
+local function attachRow(row, initialized)
     if not row or not row.Label or not row.Count or not row.GetElementData then return end
     if not rowStates[row] then
         rowStates[row] = {}
         if type(row.SetCraftableCount) == "function" then
             hooksecurefunc(row, "SetCraftableCount", function(self) applyRow(self, true) end)
         end
-        if type(row.Init) == "function" then hooksecurefunc(row, "Init", function(self) applyRow(self) end) end
+        if type(row.Init) == "function" then hooksecurefunc(row, "Init", function(self) applyRow(self, false, true) end) end
         if row.HookScript then
             row:HookScript("OnEnter", function(self)
                 local state = rowStates[self]
@@ -301,7 +349,7 @@ local function attachRow(row)
             end)
         end
     end
-    applyRow(row)
+    applyRow(row, false, initialized == true)
 end
 
 local function combatLayout()
@@ -635,7 +683,7 @@ function NativeUI.Install()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
     local scroll = page and page.RecipeList and page.RecipeList.ScrollBox
     if not form or not scroll then return false end
-    if ns.NativeSearchViewport then ns.NativeSearchViewport.Install(page, active) end
+    if ns.NativeSearchViewport then ns.NativeSearchViewport.Install(page, active, repairLabelWidth) end
     if not layoutHooked and Professions and type(Professions.LayoutReagentSlots) == "function" then
         layoutHooked = true
         hooksecurefunc(Professions, "LayoutReagentSlots", function(slots, container, ...)
@@ -663,7 +711,7 @@ function NativeUI.Install()
     if not installedScrollBoxes[scroll] then
         installedScrollBoxes[scroll] = true
         if ScrollUtil and ScrollUtil.AddInitializedFrameCallback then
-            ScrollUtil.AddInitializedFrameCallback(scroll, function(_, row) attachRow(row) end, NativeUI, false)
+            ScrollUtil.AddInitializedFrameCallback(scroll, function(_, row) attachRow(row, true) end, NativeUI, false)
         elseif scroll.HookScript then
             scroll:HookScript("OnVerticalScroll", function(self)
                 if self.ForEachFrame then self:ForEachFrame(attachRow) end

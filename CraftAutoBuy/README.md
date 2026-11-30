@@ -1,6 +1,6 @@
 # CraftAutoBuy
 
-**Version 1.5.1-beta.3 pour WoW Forever.**
+**Version 1.5.1 pour WoW Forever.**
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,
