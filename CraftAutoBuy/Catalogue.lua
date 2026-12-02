@@ -72,8 +72,8 @@ local function copyRecipe(id, source, key)
     if source.professionKey ~= nil and source.professionKey ~= key then return nil, false end
     if not integer(source.outputItemID) or not integer(source.outputCount)
         or type(source.reagents) ~= "table" or #source.reagents == 0 then return nil, false end
-    local recipe = {id = id, name = type(source.name) == "string" and source.name ~= "" and source.name
-            or L.RECIPE_FALLBACK:format(id), professionKey = key, learned = true, supported = true,
+    local recipe = {id = id, name = ns.Locale.CachedName(source.name, "RECIPE_FALLBACK", id),
+        professionKey = key, learned = true, supported = true,
         outputItemID = source.outputItemID, outputCount = source.outputCount,
         canCreateMultiple = source.canCreateMultiple ~= false, reagents = {}}
     if nonnegativeInteger(source.outputCountMax) and source.outputCountMax >= recipe.outputCount then
@@ -224,6 +224,18 @@ function Catalogue.Invalidate()
     displayedLimits = {}
 end
 
+-- Only the withdrawal hint is localized. Reuse the quantities already
+-- calculated for each cached list when changing CAB's display language.
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function()
+        for _, list in pairs(rows) do
+            for _, row in ipairs(list) do
+                if row.bankWithdrawals then row.bankMessage = ns.Bank.Message(row) end
+            end
+        end
+    end)
+end
+
 -- Charged recipes can recover while the player keeps the catalogue open.
 -- Only query recipes with a live limit in the last catalogue calculation.
 function Catalogue.RecipeLimitsChanged()
@@ -365,7 +377,8 @@ function Catalogue.Load()
                         nativeInterface = integer(entry.nativeInterface) and entry.nativeInterface or nil,
                         nativeReadComplete = entry.nativeReadComplete == true or nil,
                         version = type(entry.version) == "string" and entry.version or "unknown",
-                        name = type(entry.name) == "string" and entry.name ~= "" and entry.name or ns.API.ProfessionName(key),
+                        name = ns.Locale.CachedName(type(entry.name) == "string" and entry.name ~= "" and entry.name
+                            or ns.API.ProfessionName(key), "PROFESSION_FALLBACK", key),
                         recipes = recipes}
                 end
             end
@@ -517,7 +530,7 @@ function Catalogue.Record(key, recipes, background, nativeReadComplete)
         -- copyRecipes skips an unsupported record before checking its profession.
         if integer(id) and type(recipe) == "table" and not (issecretvalue and issecretvalue(recipe))
             and (recipe.id == nil or recipe.id == id) and (recipe.professionKey == nil or recipe.professionKey == key)
-            and recipe.learned ~= false and recipe.reason ~= L.RECIPE_NOT_LEARNED then
+            and recipe.learned ~= false and (recipe.learned == true or recipe.reason ~= L.RECIPE_NOT_LEARNED) then
             if ordinaryBoolean(recipe.favorite) then
                 readCount = readCount + 1
                 if not background or favorites.recipes[id] == nil then rememberFavorite(id, recipe.favorite) end
@@ -565,7 +578,7 @@ function Catalogue.Record(key, recipes, background, nativeReadComplete)
         nativeBuild = not background and build or nil, nativeInterface = not background and interface or nil,
         nativeReadComplete = not background and nativeReadComplete == true or nil,
         learnedCount = learnedCount,
-        name = ns.API.ProfessionName(key), recipes = copied}
+        name = ns.Locale.CachedName(ns.API.ProfessionName(key), "PROFESSION_FALLBACK", key), recipes = copied}
     -- Remembered favourites reach the recipes as they enter the catalogue,
     -- and override an older parent or child copy of the same spell.
     provisional[parent] = nil
@@ -791,7 +804,8 @@ local function rebuildRows(includeBank)
                     result[#result + 1] = {recipeID = id, professionKey = key, name = recipe.name,
                         groupProfessionKey = parent,
                         professionName = knownNames[key] or knownNames[parent] or entry.name, count = count, recipe = recipe,
-                        bankMessage = bankMessage, needsBank = needsBank, favorite = recipe.favorite == true,
+                        bankMessage = bankMessage, bankWithdrawals = bankMessage and plan.bankWithdrawals,
+                        needsBank = needsBank, favorite = recipe.favorite == true,
                         categoryPath = recipe.categoryPath or EMPTY}
                 end
             end

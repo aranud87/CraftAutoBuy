@@ -3,7 +3,7 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.5.1**.
+Version **1.5.2**.
 
 When you reopen a profession, Blizzard selects the recipe. When a search is
 longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
@@ -71,7 +71,7 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. Version **1.5.1**.
+dans **World of Warcraft: Forever**. Version **1.5.2**.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,

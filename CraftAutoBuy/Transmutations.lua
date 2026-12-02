@@ -30,6 +30,7 @@ local NOTICE_SECONDS = 10
 local window, viewport, content, grip, emptyText, measure, scrollBar, thumb
 local lines, visibleLines, outputIcons = {}, {}, {}
 local cellWidth = ICON_SIZE + STATUS_LEFT + MIN_STATUS_WIDTH + STATUS_RIGHT + BAG_WIDTH
+local displayedRows, hoveredBag
 local noticeFrame, noticeLabel
 local noticeBatches = {}
 local layout
@@ -392,6 +393,7 @@ end
 
 local function showStockTooltip(self)
     if not GameTooltip or window.dragging or window.sizing then return end
+    hoveredBag = self
     local x = self:GetCenter()
     GameTooltip:SetOwner(self, x and x > UIParent:GetWidth() / 2 and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
     GameTooltip:SetText(self:GetParent().recipeName)
@@ -691,6 +693,7 @@ layout = function()
 end
 
 local function render(rows, prefs)
+    displayedRows = rows
     if not window then createWindow() end
     local locked = prefs.locked == true
     if window.locked ~= locked then
@@ -746,14 +749,14 @@ local function redrawNotice()
     end
     local lines = {}
     for _, batch in ipairs(noticeBatches) do
-        for _, message in ipairs(batch) do lines[#lines + 1] = message end
+        for _, name in ipairs(batch) do lines[#lines + 1] = L.TRANSMUTATION_NOTICE:format(name) end
     end
     noticeLabel:SetText(table.concat(lines, "\n"))
     noticeFrame:SetHeight(math.max(44, noticeLabel:GetStringHeight() + 22))
     noticeFrame:Show()
 end
 
-local function showNotice(messages)
+local function showNotice(names)
     if not noticeFrame then
         noticeFrame = createPanel(UIParent, "CraftAutoBuyTransmutationNotice")
         local width = math.min(430, UIParent:GetWidth() - 24)
@@ -768,11 +771,11 @@ local function showNotice(messages)
         noticeLabel:SetJustifyH("CENTER")
         noticeLabel:SetTextColor(1, 0.86, 0.45)
     end
-    noticeBatches[#noticeBatches + 1] = messages
+    noticeBatches[#noticeBatches + 1] = names
     redrawNotice()
     C_Timer.After(NOTICE_SECONDS, function()
         for index, batch in ipairs(noticeBatches) do
-            if batch == messages then
+            if batch == names then
                 table.remove(noticeBatches, index)
                 break
             end
@@ -820,14 +823,14 @@ function Transmutations.Update()
     elseif window then window:Hide() end
 
     if not alert then return end
-    local messages = {}
+    local names = {}
     for _, row in ipairs(rows) do
         if row.finished then
-            messages[#messages + 1] = L.TRANSMUTATION_NOTICE:format(row.name)
+            names[#names + 1] = row.name
         end
     end
-    if #messages == 0 then return end
-    showNotice(messages)
+    if #names == 0 then return end
+    showNotice(names)
     local playSound = C_Sound and C_Sound.PlaySound or PlaySound
     if prefs.sound == true and playSound and SOUNDKIT and SOUNDKIT.RAID_WARNING then
         playSound(SOUNDKIT.RAID_WARNING)
@@ -839,4 +842,14 @@ function Transmutations.Start()
     started = true
     Transmutations.Update()
     C_Timer.NewTicker(1, Transmutations.Update)
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function()
+        -- Repaint the same timers and notices. Reading cooldowns here would
+        -- consume completion events outside their normal notification tick.
+        if window and window:IsShown() then render(displayedRows, ns.Settings.GetTransmutationOptions()) end
+        if hoveredBag and GameTooltip and GameTooltip:IsOwned(hoveredBag) then showStockTooltip(hoveredBag) end
+        if #noticeBatches > 0 then redrawNotice() end
+    end)
 end

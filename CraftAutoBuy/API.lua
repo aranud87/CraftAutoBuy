@@ -18,6 +18,10 @@ local function nonnegativeInteger(value)
     return ordinaryNumber(value) and value >= 0 and value == math.floor(value)
 end
 
+local function readableName(name)
+    return type(name) == "string" and not (issecretvalue and issecretvalue(name)) and name ~= ""
+end
+
 local function call(func, ...)
     if type(func) ~= "function" then return false end
     return pcall(func, ...)
@@ -387,7 +391,8 @@ end
 
 local function readRecipe(recipeID, info, professionKey, suppliedSchematic)
     local recipe = {
-        id = recipeID, name = info.name or L.RECIPE_FALLBACK:format(recipeID),
+        id = recipeID, learned = info.learned,
+        name = readableName(info.name) and info.name or ns.Locale.CachedName(nil, "RECIPE_FALLBACK", recipeID),
         reagents = {}, craftingReagents = {}, professionKey = professionKey,
         supported = true, canCreateMultiple = info.canCreateMultiple ~= false,
     }
@@ -417,6 +422,7 @@ local function readRecipe(recipeID, info, professionKey, suppliedSchematic)
     if not ok or type(schematic) ~= "table" or arraySize(schematic.reagentSlotSchematics) == nil then
         return nil, L.LOADING_REAGENTS
     end
+    if not readableName(info.name) and readableName(schematic.name) then recipe.name = schematic.name end
     local itemRecipeType = Enum and Enum.TradeskillRecipeType and Enum.TradeskillRecipeType.Item or 1
     if schematic.recipeType and schematic.recipeType ~= itemRecipeType then
         return unsupported(recipe, L.RECIPE_NOT_SIMPLE_ITEM)
@@ -1242,10 +1248,6 @@ local function transmutationInfo(id, key)
     return info
 end
 
-local function readableName(name)
-    return type(name) == "string" and not (issecretvalue and issecretvalue(name)) and name ~= ""
-end
-
 local function transmutationReagents(recipeID)
     local ok, schematic = call(C_TradeSkillUI and C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if ok and type(schematic) == "table" and not (issecretvalue and issecretvalue(schematic)) then
@@ -1356,7 +1358,7 @@ function API.ReadTransmutationCooldowns(readLive)
                 if ok then name = spellName end
             end
             if not readableName(name) then
-                name = readableName(previousName) and previousName or L.RECIPE_FALLBACK:format(id)
+                name = ns.Locale.CachedName(previousName, "RECIPE_FALLBACK", id)
             elseif availabilityKnown then
                 -- A catalogue name alone cannot establish a ready state on the
                 -- next tick, or after reloading the interface.
@@ -1442,15 +1444,20 @@ function API.RecipeReady(recipeID, executions)
                 return false, L.CRAFT_REQUIREMENTS_UNAVAILABLE
             end
             if requirement.met == false and not missingRequirement then
-                local name = requirement.name
-                missingRequirement = type(name) == "string" and name ~= ""
-                    and not (issecretvalue and issecretvalue(name)) and name or L.REQUIREMENT_TOOL_OR_LOCATION
+                missingRequirement = requirement
             end
         end
         -- Forever requirements cover SpellFocus (station), Totem (tool) and
         -- Area (location). This diagnostic never authorizes an actual craft;
         -- callers may use it solely to prepare purchases for a later click.
-        if missingRequirement then return false, L.REQUIREMENT_NEEDED:format(missingRequirement), "requirements" end
+        if missingRequirement then
+            local name = missingRequirement.name
+            if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) or name == "" then name = nil end
+            local function formatReason()
+                return L.REQUIREMENT_NEEDED:format(name or L.REQUIREMENT_TOOL_OR_LOCATION)
+            end
+            return false, formatReason(), "requirements", formatReason
+        end
     end
     -- Forever's native validation rejects an explicitly uncraftable recipe.
     -- Keep missing station/tool diagnostics above so the purchase-only action
@@ -1467,8 +1474,8 @@ function API.Craft(recipeID, crafts)
     end
     if not positiveInteger(crafts) then return false, L.INVALID_QUANTITY end
     if InCombatLockdown and InCombatLockdown() then return false, L.CRAFT_SUSPENDED_COMBAT end
-    local ready, reason = API.RecipeReady(recipeID, crafts)
-    if not ready then return false, reason end
+    local ready, reason, _, formatReason = API.RecipeReady(recipeID, crafts)
+    if not ready then return false, reason, nil, formatReason end
     local recipe, readError = API.GetRecipe(recipeID)
     if not recipe then return false, readError end
     if crafts > 1 and not recipe.canCreateMultiple then return false, L.RECIPE_SINGLE_CRAFT_ONLY end
@@ -1486,7 +1493,11 @@ function API.Craft(recipeID, crafts)
         if ns.Print then ns.Print(L.CRAFT_CLIENT_BLOCKED) end
         return false, L.CRAFT_CLIENT_BLOCKED, "protected"
     end
-    if not ok then return false, L.CRAFT_REFUSED_REASON:format(tostring(result or L.API_UNAVAILABLE)) end
+    if not ok then
+        local detail = result and tostring(result)
+        local function formatError() return L.CRAFT_REFUSED_REASON:format(detail or L.API_UNAVAILABLE) end
+        return false, formatError(), nil, formatError
+    end
     if result == false then return false, L.CRAFT_REFUSED end
     -- Success means the call was accepted, not that the cast completed. The queue
     -- must await the player's spell and inventory events before advancing.

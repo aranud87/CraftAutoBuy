@@ -23,6 +23,7 @@ local phaseBudget, phaseGuard
 local phaseOrders = 0
 local purchaseUnconfirmed = false
 local unconfirmedOrder, reconciliationContext
+local RECONCILE_POPUP = "CRAFTAUTOBUY_RECONCILE_PURCHASE"
 
 local function clock()
     return GetTime and GetTime() or 0
@@ -598,6 +599,12 @@ function Merchant.HasUnconfirmedOrder() return unconfirmedOrder ~= nil end
 function Merchant.PhaseOrdered() return phaseOrders > 0 end
 function Merchant.GetStatus() return status end
 
+local function reconciliationText(order)
+    local name = ns.ItemName and ns.ItemName(order.itemID) or L.ITEM_FALLBACK:format(tostring(order.itemID))
+    local cost = L.MONEY_AMOUNT:format(math.floor(order.cost/10000),math.floor(order.cost/100)%100,order.cost%100)
+    return L.PURCHASE_RECONCILE_PROMPT:format(order.quantity,name,cost)
+end
+
 -- A user who checked a missing delivery can unlock a fresh quote. The
 -- confirmation releases only this specific order and never starts a purchase.
 function Merchant.RequestReconciliation()
@@ -617,14 +624,13 @@ function Merchant.RequestReconciliation()
         if ns.Print then ns.Print(L.RECONCILE_UNAVAILABLE) end
         return false
     end
-    local popup = "CRAFTAUTOBUY_RECONCILE_PURCHASE"
     local function close(_, context)
         if context == reconciliationContext then reconciliationContext = nil end
     end
-    if reconciliationContext and StaticPopup_Hide then StaticPopup_Hide(popup, reconciliationContext) end
+    if reconciliationContext and StaticPopup_Hide then StaticPopup_Hide(RECONCILE_POPUP, reconciliationContext) end
     local request = {order=order}
     reconciliationContext = request
-    StaticPopupDialogs[popup] = StaticPopupDialogs[popup] or {
+    StaticPopupDialogs[RECONCILE_POPUP] = StaticPopupDialogs[RECONCILE_POPUP] or {
         text="%s", button1=ACCEPT or YES, button2=L.CANCEL, timeout=0, hideOnEscape=true, whileDead=true,
         OnCancel=close, OnHide=close,
         OnAccept=function(_, context)
@@ -656,13 +662,21 @@ function Merchant.RequestReconciliation()
             rememberOrder(nil)
             notify(L.PURCHASE_RECONCILED,true)
         end}
-    local name = ns.ItemName and ns.ItemName(order.itemID) or L.ITEM_FALLBACK:format(tostring(order.itemID))
-    local cost = L.MONEY_AMOUNT:format(math.floor(order.cost/10000),math.floor(order.cost/100)%100,order.cost%100)
-    local message = L.PURCHASE_RECONCILE_PROMPT:format(order.quantity,name,cost)
-    if StaticPopup_Show(popup,message,nil,request) then return true end
+    StaticPopupDialogs[RECONCILE_POPUP].button2 = L.CANCEL
+    if StaticPopup_Show(RECONCILE_POPUP,reconciliationText(order),nil,request) then return true end
     close(nil,request)
     if ns.Print then ns.Print(L.RECONCILE_UNAVAILABLE) end
     return false
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function(translate)
+        status = translate(status)
+        if reconciliationContext and ns.Bank and ns.Bank.RefreshPopupText then
+            ns.Bank.RefreshPopupText(RECONCILE_POPUP, reconciliationContext, reconciliationText(reconciliationContext.order),
+                ACCEPT or YES, L.CANCEL)
+        end
+    end)
 end
 
 function Merchant.Open()

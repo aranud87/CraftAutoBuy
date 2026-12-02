@@ -70,6 +70,34 @@ end
 -- without work uses them to explain itself once, without repeating a report.
 local lastPrinted, lastPause
 
+-- A status with arguments can outlive the click that produced it. Retain the
+-- formatter for just that status so a language change never repeats the action.
+local formattedStatus, formatStatus
+local function unchanged(text) return text end
+local function rememberStatus(makeText, text)
+    formatStatus = makeText
+    formattedStatus = text or makeText(unchanged)
+    return formattedStatus
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function(translate)
+        local previousStatus = ns.status
+        if formatStatus and previousStatus == formattedStatus then
+            formattedStatus = formatStatus(translate)
+            ns.status = formattedStatus
+        else
+            formattedStatus, formatStatus = nil, nil
+            ns.status = translate(previousStatus)
+        end
+        ns.scanRefusal = ns.scanRefusal == previousStatus and ns.status or translate(ns.scanRefusal)
+        ns.scanError = translate(ns.scanError)
+        lastPause = lastPause == previousStatus and ns.status or translate(lastPause)
+        lastPrinted = lastPrinted == previousStatus and ns.status or translate(lastPrinted)
+        if ns.plan then ns.plan.craftLimitReason = translate(ns.plan.craftLimitReason) end
+    end)
+end
+
 function ns.Print(message)
     lastPrinted = message
     if DEFAULT_CHAT_FRAME then
@@ -167,7 +195,7 @@ local function bankPurchaseOverlap(recipes, plan, quote)
         end
     end
     if not next(overlaps) then return nil end
-    return ns.Bank.Message({bankWithdrawals = retrievals}), overlaps
+    return ns.Bank.Message({bankWithdrawals = retrievals}), overlaps, retrievals
 end
 
 local function bankPurchasesApproved(overlaps, approval)
@@ -183,14 +211,22 @@ end
 -- supplies the character already owns there. This read-only warning also lets
 -- CAB/native controls describe the same confirmation as the execution guard.
 function ns.BankPurchaseWarning(recipes, plan, quote)
-    local message, overlaps = bankPurchaseOverlap(recipes, plan, quote)
+    local message, overlaps, withdrawals = bankPurchaseOverlap(recipes, plan, quote)
     if message and not bankPurchasesApproved(overlaps, bankOverride or (ns.job and ns.job.bankApproval)) then
-        return message, overlaps
+        return message, overlaps, withdrawals
     end
 end
 
 local function bankMessage()
     return ns.Bank and ns.Bank.Message(ns.plan)
+end
+
+local function withdrawalStatus(message, withdrawals, purchased)
+    if not withdrawals then return message end
+    return rememberStatus(function()
+        local hint = ns.Bank.Message({bankWithdrawals = withdrawals})
+        return purchased and (L.REAGENTS_PURCHASED .. "\n" .. hint) or hint
+    end, message)
 end
 
 local function bankPurchasePlan()
@@ -690,7 +726,7 @@ local function buyForCraft(displayedQuote)
     if ns.plan and ns.plan.craftable then
         if ns.plan.inventoryUnknown then ns.status = L.INVENTORY_UNAVAILABLE; return false end
         if bankMessage() and not (ns.job.bankPurchaseOnly and bankPurchasePlan()) then
-            ns.status = bankMessage(); ns.Refresh(); return false
+            ns.status = withdrawalStatus(bankMessage(), ns.plan.bankWithdrawals); ns.Refresh(); return false
         end
         if ns.BankPurchaseWarning(ns.job.recipes, ns.plan, ns.quote) then
             clearBankApproval(); ns.status = L.BANK_OVERRIDE_CHANGED; ns.Refresh(); return false
@@ -738,7 +774,8 @@ function ns.PausePurchaseContinuation()
     end
 end
 
-local function pause(message, alreadyReported)
+local function pause(message, alreadyReported, formatReason)
+    if formatReason then message = rememberStatus(formatReason, message) end
     lastPause = message
     if ns.job then ns.job.running = false end
     if ns.job and ns.job.purchaseOnly then
@@ -800,28 +837,32 @@ function ns.CraftReadiness(recipeID, plan)
     end
     if not recipeID then return false, L.SELECT_RECIPE end
     if plan and plan.inventoryUnknown then return false, L.INVENTORY_UNAVAILABLE end
-    local seen, required, requirement = {}, {}, nil
+    local seen, required = {}, {}
+    local requirement, formatRequirement
     for _, step in ipairs(plan and plan.steps or {}) do
         required[step.recipeID] = (required[step.recipeID] or 0) + (step.crafts or 1)
     end
     local function check(id)
         if seen[id] then return true end
         seen[id] = true
-        local ready, reason, kind = ns.API.RecipeReady(id, required[id] or (id == recipeID and plan and plan.crafts) or 1)
+        local ready, reason, kind, formatReason = ns.API.RecipeReady(id,
+            required[id] or (id == recipeID and plan and plan.crafts) or 1)
         if ready then return true end
         if kind ~= "requirements" then
-            return false, reason or L.RECIPE_TEMPORARILY_UNAVAILABLE, kind
+            return false, reason or L.RECIPE_TEMPORARILY_UNAVAILABLE, kind, formatReason
         end
-        requirement = requirement or reason or L.RECIPE_TEMPORARILY_UNAVAILABLE
+        if not requirement then
+            requirement, formatRequirement = reason or L.RECIPE_TEMPORARILY_UNAVAILABLE, formatReason
+        end
         return true
     end
-    local ready, reason, kind = check(recipeID)
-    if not ready then return false, reason, kind end
+    local ready, reason, kind, formatReason = check(recipeID)
+    if not ready then return false, reason, kind, formatReason end
     for _, step in ipairs(plan and plan.steps or {}) do
-        ready, reason, kind = check(step.recipeID)
-        if not ready then return false, reason, kind end
+        ready, reason, kind, formatReason = check(step.recipeID)
+        if not ready then return false, reason, kind, formatReason end
     end
-    if requirement then return false, requirement, "requirements" end
+    if requirement then return false, requirement, "requirements", formatRequirement end
     return true
 end
 
@@ -886,10 +927,18 @@ local function requestBankConfirmation(purchaseOnly, actionIntent)
     -- A bank withdrawal is still needed afterwards, but does not authorize a
     -- bags-only replan or a repurchase of banked supplies.
     if bankPurchasePlan() and not ns.BankPurchaseWarning(recipes, ns.plan, ns.quote) then return false end
-    local message = bankMessage() or ns.BankPurchaseWarning(recipes, ns.plan, ns.quote)
+    local message, withdrawals = bankMessage(), ns.plan and ns.plan.bankWithdrawals
+    if not message then
+        local warning, _, retrievals = ns.BankPurchaseWarning(recipes, ns.plan, ns.quote)
+        message, withdrawals = warning, retrievals
+    end
     if not message then return false end
     local alternative, quote, allowed, reason = ns.Bank.Alternative(recipes, ns.plan)
-    if not allowed then pause(reason or message); return true end
+    if not allowed then
+        if not reason or reason == message then reason = withdrawalStatus(message, withdrawals) end
+        pause(reason)
+        return true
+    end
     local approval = purchaseApproval(quote, alternative.purchases)
     local _, overlaps = bankPurchaseOverlap(recipes, alternative, quote)
     approval.bankRepurchases = overlaps
@@ -914,7 +963,7 @@ local function requestBankConfirmation(purchaseOnly, actionIntent)
         complementApproval = complementApproval,
     }
     ns.bankConfirmation = context
-    ns.status = message
+    ns.status = withdrawalStatus(message, withdrawals)
     local function cancel()
         if ns.bankConfirmation == context then ns.bankConfirmation = nil; ns.Refresh() end
     end
@@ -964,7 +1013,7 @@ local function requestBankConfirmation(purchaseOnly, actionIntent)
         if request then reportUnstartedAll(request) end
     end
     local complement = complementQuote and {quote = complementQuote, onAccept = function() accept(true) end} or nil
-    local shown = ns.Bank.RequestConfirmation(message, quote, function() accept(false) end, cancel, complement)
+    local shown = ns.Bank.RequestConfirmation(message, quote, function() accept(false) end, cancel, complement, withdrawals)
     if not shown then ns.bankConfirmation = nil; ns.status = message end
     ns.Refresh()
     return true
@@ -992,7 +1041,8 @@ local function castBatch(clickContext)
     if not ns.plan or not ns.plan.craftable then
         pause(L.INVENTORY_CHANGED_MISSING) return
     end
-    if bankMessage() then pause(bankMessage()); return end
+    local withdrawal = bankMessage()
+    if withdrawal then pause(withdrawalStatus(withdrawal, ns.plan.bankWithdrawals)); return end
     if next(ns.plan.purchases) then
         pause(L.OPEN_MERCHANT_NEEDED) return
     end
@@ -1005,8 +1055,8 @@ local function castBatch(clickContext)
         refuseClick(L.ACTION_CHANGED)
         return
     end
-    local ready, reason = ns.API.RecipeReady(step.recipeID, batchCount)
-    if not ready then pause(reason or L.RECIPE_TEMPORARILY_UNAVAILABLE) return end
+    local ready, reason, _, formatReason = ns.API.RecipeReady(step.recipeID, batchCount)
+    if not ready then pause(reason or L.RECIPE_TEMPORARILY_UNAVAILABLE, nil, formatReason) return end
     local baseline = (ns.API.ReadBagCount or ns.API.CountItem)(recipe.outputItemID)
     if baseline == nil then pause(L.INVENTORY_UNAVAILABLE); return end
     -- A real click submits one native batch of one recipe. Events can confirm
@@ -1019,14 +1069,17 @@ local function castBatch(clickContext)
         started = now(), lastProgress = now(), succeeded = false, sawStart = false, castSerial = 0,
     }
     job.running = true
-    ns.status = L.CRAFTING_BATCH:format(recipe.name, batchCount)
-    local ok, err, kind = ns.API.Craft(step.recipeID, batchCount)
+    ns.status = rememberStatus(function() return L.CRAFTING_BATCH:format(recipe.name, batchCount) end)
+    local ok, err, kind, formatError = ns.API.Craft(step.recipeID, batchCount)
     -- Started or refused by the client, this launch belongs to a visible project:
     -- a borrowed Create All quantity stays with it (Cancel abandons it).
     commitAllQuantity()
     if not ok then
         job.pending = nil
-        pause(L.CRAFT_REJECTED_RESUME:format(tostring(err)))
+        pause(rememberStatus(function(translate)
+            err = formatError and formatError() or translate(err)
+            return L.CRAFT_REJECTED_RESUME:format(tostring(err))
+        end))
         -- A blocked protected call was already reported by API.Craft.
         if kind ~= "protected" then explainRefusal(ns.status) end
     end
@@ -1143,8 +1196,8 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
         ns.job.bankPurchaseOnly = prebuy or nil
         ns.job.partialPurchaseOnly = partialPurchase or nil
     end
-    local ready, reason, kind = ns.CraftReadiness(id, ns.plan)
-    if not ready and kind ~= "requirements" then pause(reason); return end
+    local ready, reason, kind, formatReason = ns.CraftReadiness(id, ns.plan)
+    if not ready and kind ~= "requirements" then pause(reason, nil, formatReason); return end
     if not matchesActionIntent(actionIntent) then refuseClick(L.ACTION_CHANGED); return end
     local purchaseOnly = purchaseOnlyIntent or (not ready and kind == "requirements")
     local nothingToBuy = not ns.plan or not ns.plan.craftable or not next(ns.plan.purchases)
@@ -1161,7 +1214,7 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
     end
     if purchaseOnly then
         ns.job.purchaseOnly = true
-        if nothingToBuy then pause(ready and L.BUY_ONLY_READY or reason); return end
+        if nothingToBuy then pause(ready and L.BUY_ONLY_READY or reason, nil, formatReason); return end
     end
     if ns.plan and ns.plan.craftable and next(ns.plan.purchases) then
         -- A changed live recipe can introduce purchases absent from the preview.
@@ -1359,7 +1412,8 @@ local function finishPending()
             and (not pending.settleAt or now() >= pending.settleAt)) then
         job.pending, job.running = nil, false
         if job.remaining <= 0 then
-            ns.status = L.PROJECT_COMPLETE:format(job.total)
+            local total = job.total
+            ns.status = rememberStatus(function() return L.PROJECT_COMPLETE:format(total) end)
             ns.Print(ns.status)
             ns.job = nil
             ns.Refresh()
@@ -1442,8 +1496,7 @@ function ns.OnEvent(event, ...)
             -- already read it: an unreadable value never allows spending.
             if CraftAutoBuyDB.autoBuy ~= true then CraftAutoBuyDB.autoBuy = false end
             if CraftAutoBuyDB.openAtMerchant ~= true then CraftAutoBuyDB.openAtMerchant = false end
-            -- Saved language preferences must apply before any persistent UI
-            -- label is created. Settings resolves the preference once per login.
+            -- Apply this character's saved language before creating the UI.
             if ns.Settings then ns.Settings.Install()
             else ns.Locale.SetLocale(ns.Locale.GetClientLocale()) end
             if ns.Merchant.RestoreOrder then ns.Merchant.RestoreOrder() end
@@ -1648,10 +1701,16 @@ frame:SetScript("OnUpdate", function()
                 and ns.Merchant.GetStatus() == L.REAGENTS_PURCHASED
             preserveBankPurchaseQuantity(job)
             ns.job, job = nil, nil
-            ns.status = partialComplete and (L.REAGENTS_PURCHASED .. "\n" .. L.PURCHASE_OTHER_VENDOR)
-                or bankComplete and not unconfirmed and (withdrawal and (L.REAGENTS_PURCHASED .. "\n" .. withdrawal) or L.PURCHASE_READY_CLICK)
-                or complete and (unconfirmed and L.BUY_ONLY_READY or L.BUY_ONLY_COMPLETE)
-                or (approvalChanged and L.BANK_OVERRIDE_CHANGED or L.PURCHASE_CRAFT_INCOMPLETE)
+            if partialComplete then
+                ns.status = rememberStatus(function() return L.REAGENTS_PURCHASED .. "\n" .. L.PURCHASE_OTHER_VENDOR end)
+            elseif bankComplete and not unconfirmed then
+                ns.status = withdrawal and withdrawalStatus(L.REAGENTS_PURCHASED .. "\n" .. withdrawal, ns.plan.bankWithdrawals, true)
+                    or L.PURCHASE_READY_CLICK
+            elseif complete then
+                ns.status = unconfirmed and L.BUY_ONLY_READY or L.BUY_ONLY_COMPLETE
+            else
+                ns.status = approvalChanged and L.BANK_OVERRIDE_CHANGED or L.PURCHASE_CRAFT_INCOMPLETE
+            end
             if complete or partialComplete or (bankComplete and not unconfirmed) then
                 local message = ns.status
                 -- The merchant already printed the receipt. Keep the whole

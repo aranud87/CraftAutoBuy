@@ -6,7 +6,7 @@ ns.Locale = Locale
 -- are registered before the functional modules in the TOC.
 -- Keep ns.L stable: modules may retain a local reference while the locale changes.
 local FALLBACK = "enUS"
-local translations, missing = {}, {}
+local translations, missing, listeners = {}, {}, {}
 
 function Locale.GetFallbackLocale() return FALLBACK end
 
@@ -49,9 +49,28 @@ function Locale.RegisterLocale(code, values)
     if code == requested then active = code end
 end
 
+function Locale.OnChanged(callback)
+    listeners[#listeners + 1] = callback
+end
+
 function Locale.SetLocale(code)
     requested = type(code) == "string" and code or FALLBACK
+    local previous = active
     active = Locale.ResolveLocale(requested)
+    if active ~= previous then
+        -- Some operation statuses already hold a translated string. Resolve
+        -- those against the old pack, including keys it borrowed from English.
+        local oldPack, fallback = translations[previous] or {}, translations[FALLBACK] or {}
+        local replacements = {}
+        for key, value in pairs(fallback) do
+            replacements[oldPack[key] or value] = ns.L[key]
+        end
+        local function translate(text)
+            if issecretvalue and issecretvalue(text) then return text end
+            return replacements[text] or text
+        end
+        for _, refresh in ipairs(listeners) do refresh(translate) end
+    end
     return active
 end
 
@@ -70,6 +89,24 @@ function Locale.GetAvailableLocales()
     end
     table.sort(result, function(a, b) return a.code < b.code end)
     return result
+end
+
+-- Recipe and profession names are cached in the language of the game client.
+-- Older catalogues could contain a numbered placeholder in any CAB language.
+function Locale.CachedName(name, key, id)
+    if type(name) == "string" and not (issecretvalue and issecretvalue(name)) and name ~= "" then
+        if name:match("(%d+)$") ~= tostring(id) then return name end
+        for _, pack in pairs(translations) do
+            if pack[key] and name == pack[key]:format(id) then
+                name = nil
+                break
+            end
+        end
+        if name then return name end
+    end
+    local pack = translations[Locale.GetClientLocale()] or {}
+    local fallback = translations[FALLBACK] or {}
+    return (pack[key] or fallback[key] or ns.L[key]):format(id)
 end
 
 function Locale.GetLocale()

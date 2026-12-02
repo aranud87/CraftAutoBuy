@@ -289,13 +289,13 @@ function NativeCraft.Install()
     return true
 end
 
-function NativeCraft.Refresh()
+local function refresh(keepJob)
     if refreshing or not NativeCraft.Install() then return end
     transferClickGuards()
     refreshing = true
     local id, recipe = current()
     if not id then restore(); refreshing = false; return end
-    if ns.job and not busy() and (ns.job.recipeID ~= id or ns.job.professionKey ~= ns.professionKey) then
+    if not keepJob and ns.job and not busy() and (ns.job.recipeID ~= id or ns.job.professionKey ~= ns.professionKey) then
         -- A different native selection abandons a resting project. No cast or
         -- purchase is in flight here, so this never invokes a stop action.
         ns.Cancel()
@@ -387,4 +387,21 @@ function NativeCraft.Refresh()
     state.cancelButton:SetShown(state.cancel)
     state.quantity:SetShown(multiple and state.visible[3])
     refreshing = false
+end
+
+function NativeCraft.Refresh()
+    refresh(false)
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function()
+        if state and state.active then refresh(true) end
+        local owner = GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner()
+        if not state or not owner or not GameTooltip:IsShown() then return end
+        if owner == state.create or owner == state.all or owner == state.cancelButton then
+            showTooltip(owner)
+        elseif state.transferGuards and (owner == state.transferGuards[1] or owner == state.transferGuards[2]) then
+            GameTooltip:SetText(L.BANK_TRANSFER_BUSY)
+        end
+    end)
 end

@@ -13,6 +13,20 @@ local provisionalBuild, scanFinished, nativeReview = nil, false, {}
 local provisionalFailures = {}
 local lastKey, lastRecipe, lastProgress, lastTotal
 
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function(translate)
+        lastReason = translate(lastReason)
+        if current then
+            -- A provisional scan can span a language change. Its eventual
+            -- catalogue update still needs to recognize temporary failures.
+            current.failed = translate(current.failed)
+            for _, recipe in pairs(current.recipes or {}) do
+                if recipe.reason then recipe.reason = translate(recipe.reason) end
+            end
+        end
+    end)
+end
+
 local function text(value)
     return type(value) == "string" and value ~= ""
         and not (issecretvalue and issecretvalue(value)) and value or nil

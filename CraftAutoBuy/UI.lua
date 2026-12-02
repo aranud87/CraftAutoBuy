@@ -100,13 +100,12 @@ function UI.ConstrainButtonText(control, width)
     if caption.SetMaxLines then caption:SetMaxLines(1) end
 end
 
-local function label(parent, font, x, y, width, height, text)
+local function label(parent, font, x, y, width, height)
     local value = parent:CreateFontString(nil, "OVERLAY", font)
     value:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     value:SetSize(width, height)
     value:SetJustifyH("LEFT")
     value:SetJustifyV("TOP")
-    if text then value:SetText(text) end
     return value
 end
 
@@ -126,21 +125,28 @@ local function button(name, parent, text, width, x, y, handler, template)
     return value
 end
 
+local tooltipOwner
+local function anchorTooltip(owner)
+    tooltipOwner = owner
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+end
+
 local function tooltip(owner, title, text)
     if not GameTooltip then return end
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    anchorTooltip(owner)
     GameTooltip:SetText(title)
     GameTooltip:AddLine(text, 1, 1, 1, true)
     GameTooltip:Show()
 end
 
 local function tooltipHide()
+    tooltipOwner = nil
     if GameTooltip then GameTooltip:Hide() end
 end
 
 local function itemTooltip(self)
     if not GameTooltip or not self.itemID then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    anchorTooltip(self)
     if GameTooltip.SetItemByID then GameTooltip:SetItemByID(self.itemID) end
     if self.isReagent then
         GameTooltip:AddLine("CraftAutoBuy", 1, .82, 0)
@@ -500,6 +506,14 @@ local function makeReagent(index)
     return value
 end
 
+local function updatePageLabels()
+    widgets.bankFilter.Label:SetText(L.CATALOG_FILTER_BANK)
+    widgets.progressionFilter.Label:SetText(L.CATALOG_FILTER_PROGRESSION)
+    widgets.collapseAll:SetText(L.CATALOG_COLLAPSE_ALL)
+    widgets.expandAll:SetText(L.CATALOG_EXPAND_ALL)
+    widgets.reagentTitle:SetText(L.CATALOG_COMPONENTS)
+end
+
 function UI.Install()
     if panel then
         if installed and ns.Sidebar then ns.Sidebar.Install() end
@@ -551,7 +565,7 @@ function UI.Install()
     widgets.filterRow:SetSize(327, 24)
     widgets.filterRow:SetPoint("TOPLEFT", widgets.toolbar, "TOPLEFT", 305, 0)
 
-    local function filter(name, text, help, x)
+    local function filter(name, x)
         local control = CreateFrame("CheckButton", nil, widgets.filterRow, "UICheckButtonTemplate")
         control:SetSize(22, 22)
         control:SetPoint("LEFT", widgets.filterRow, "LEFT", x, 0)
@@ -563,7 +577,6 @@ function UI.Install()
         caption:SetJustifyH("LEFT")
         caption:SetJustifyV("MIDDLE")
         caption:SetWordWrap(false)
-        caption:SetText(text)
         control.Label = caption
         control:SetHitRectInsets(0, -131, 0, 0)
         control:SetScript("OnClick", function(self)
@@ -576,13 +589,16 @@ function UI.Install()
             else fallbackView[name] = enabled end
             if ns.Refresh then ns.Refresh() else UI.Render() end
         end)
-        control:SetScript("OnEnter", function(self) tooltip(self, text, help) end)
+        control:SetScript("OnEnter", function(self)
+            local help = name == "includeBank" and L.CATALOG_FILTER_BANK_HELP or L.CATALOG_FILTER_PROGRESSION_HELP
+            tooltip(self, self.Label:GetText(), help)
+        end)
         control:SetScript("OnLeave", tooltipHide)
         return control
     end
-    widgets.bankFilter = filter("includeBank", L.CATALOG_FILTER_BANK, L.CATALOG_FILTER_BANK_HELP, 0)
-    widgets.progressionFilter = filter("progressionOnly", L.CATALOG_FILTER_PROGRESSION, L.CATALOG_FILTER_PROGRESSION_HELP, 160)
-    widgets.collapseAll = button(nil, panel, L.CATALOG_COLLAPSE_ALL, 129, 9, -8, function()
+    widgets.bankFilter = filter("includeBank", 0)
+    widgets.progressionFilter = filter("progressionOnly", 160)
+    widgets.collapseAll = button(nil, panel, "", 129, 9, -8, function()
         local keys = ns.Catalogue and ns.Catalogue.SectionKeys and ns.Catalogue.SectionKeys() or groupKeys
         for key in pairs(keys) do
             -- A Favorites section not shown yet is not folded in advance: the
@@ -592,7 +608,7 @@ function UI.Install()
         end
         UI.Render()
     end)
-    widgets.expandAll = button(nil, panel, L.CATALOG_EXPAND_ALL, 129, 147, -8, function()
+    widgets.expandAll = button(nil, panel, "", 129, 147, -8, function()
         -- Also expand remembered sections currently hidden by a search/filter.
         local keys = {}
         for key in pairs(collapsedSections()) do keys[#keys + 1] = key end
@@ -668,7 +684,7 @@ function UI.Install()
     widgets.cooldown = label(detail, "GameFontHighlightSmall", 80, -COOLDOWN_TOP, 246, 12)
     widgets.cooldown:SetWordWrap(true)
     widgets.cooldown:Hide()
-    widgets.reagentTitle = label(detail, "GameFontNormal", 20, -REAGENT_TITLE_TOP, 298, 18, L.CATALOG_COMPONENTS)
+    widgets.reagentTitle = label(detail, "GameFontNormal", 20, -REAGENT_TITLE_TOP, 298, 18)
     widgets.reagentScroll = CreateFrame("ScrollFrame", nil, detail, "UIPanelScrollFrameTemplate")
     widgets.reagentScroll:SetPoint("TOPLEFT", detail, "TOPLEFT", 20, -REAGENT_LIST_TOP)
     widgets.reagentScroll:SetSize(296, 238)
@@ -832,6 +848,15 @@ function UI.Install()
     book:HookScript("OnHide", function()
         if ns.pendingStart and UI.IsActive() then panel:Hide() else deactivate(false, false) end
     end)
+    updatePageLabels()
+    ns.Locale.OnChanged(function()
+        updatePageLabels()
+        if not UI.IsActive() then return end
+        UI.Render()
+        if tooltipOwner and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(tooltipOwner) and GameTooltip:IsShown() then
+            tooltipOwner:GetScript("OnEnter")(tooltipOwner)
+        end
+    end)
     installed = true
     if ns.Sidebar then ns.Sidebar.Install() end
     return true
@@ -911,7 +936,7 @@ local function makeRow(index)
     row:SetScript("OnEnter", function(self)
         local entry = self.entry
         if not entry or not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        anchorTooltip(self)
         local itemID = entry.recipe and entry.recipe.outputItemID
         if itemID and GameTooltip.SetItemByID then GameTooltip:SetItemByID(itemID)
         else GameTooltip:SetText(entry.name) end

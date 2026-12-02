@@ -254,3 +254,13 @@ function Sidebar.Install()
     Sidebar.Refresh()
     return true
 end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function()
+        if not stockTab then return end
+        stockTab.tooltipText = ns.L.STOCK_TITLE
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(stockTab) and GameTooltip:IsShown() then
+            GameTooltip:SetText(stockTab.tooltipText)
+        end
+    end)
+end

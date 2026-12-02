@@ -121,6 +121,7 @@ local function preference(method, field, value)
     return true
 end
 
+local tooltipOwner
 local function tooltip(owner, text)
     if not GameTooltip then return end
     -- A cleared native FontString returns nil, not an empty string.
@@ -128,13 +129,17 @@ local function tooltip(owner, text)
         GameTooltip:Hide()
         return
     end
+    tooltipOwner = owner
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     -- Use the native tooltip width for localized help instead of one long line.
     GameTooltip:SetText(text, 1, .82, 0, 1, true)
     GameTooltip:Show()
 end
 
-local function hideTooltip() if GameTooltip then GameTooltip:Hide() end end
+local function hideTooltip()
+    tooltipOwner = nil
+    if GameTooltip then GameTooltip:Hide() end
+end
 
 local function help(control, text)
     control:SetScript("OnEnter", function(self) tooltip(self, text()) end)
@@ -508,6 +513,14 @@ function StockUI.Install()
     panel:SetScript("OnHide", function() if widgets.menu then widgets.menu:Hide() end end)
     book:HookScript("OnHide", function() if not switching then deactivate(false) end end)
     installed = true
+    ns.Locale.OnChanged(function()
+        if not StockUI.IsActive() then return end
+        if widgets.menu then widgets.menu:Hide() end
+        StockUI.Render()
+        if tooltipOwner and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(tooltipOwner) and GameTooltip:IsShown() then
+            tooltipOwner:GetScript("OnEnter")(tooltipOwner)
+        end
+    end)
     if ns.Sidebar then ns.Sidebar.Install() end
     return true
 end

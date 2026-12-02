@@ -9,7 +9,6 @@ local languageButtons = {}
 local showLanguageMenu
 local lastMenuValue, lastMenuOpen
 local languageInitialized = false
-local languageNotices = {}
 local transmutationChecks, opacityControls = {}, {}
 local MIN_OPACITY, MAX_OPACITY = 25, 100
 -- Geometry format of the transmutation window. A new profile starts with it;
@@ -54,10 +53,9 @@ local function language()
 end
 
 local function applyLanguage()
-    if languageInitialized then return end
     local code = language()
     if code == "auto" then code = ns.Locale.GetClientLocale() end
-    if ns.Locale then ns.Locale.SetLocale(code) end
+    ns.Locale.SetLocale(code)
     languageInitialized = true
 end
 
@@ -87,10 +85,6 @@ function Options.Sync()
     for _, check in ipairs(openChecks) do check:SetChecked(openValue) end
     for _, check in ipairs(languageChecks) do check:SetChecked(check.localeCode == language()) end
     for _, control in ipairs(languageButtons) do control:SetText(languageLabel()) end
-    local requested = language()
-    if requested == "auto" then requested = ns.Locale.GetClientLocale() end
-    local pending = ns.Locale.ResolveLocale(requested) ~= ns.Locale.GetLocale()
-    for _, notice in ipairs(languageNotices) do notice:SetText(pending and L.LANGUAGE_RELOAD_REQUIRED or "") end
     local prefs = Options.GetTransmutationOptions()
     for _, check in ipairs(transmutationChecks) do
         check:SetChecked(prefs[check.optionKey] == true)
@@ -139,10 +133,20 @@ function Options.SetLanguage(code)
     CraftAutoBuyDB = CraftAutoBuyDB or {}
     local changed = language() ~= code
     CraftAutoBuyDB.language = code
-    -- Keep current labels and pending status messages in one language for this
-    -- session. The saved choice is applied once after /reload, before UI creation.
+    applyLanguage()
     Options.Sync()
     return changed
+end
+
+-- Persistent settings controls read their caption again when the active pack changes.
+local function setControlText(control, text)
+    if type(text) == "function" then
+        local function update() control:SetText(text()) end
+        ns.Locale.OnChanged(update)
+        update()
+    else
+        control:SetText(text)
+    end
 end
 
 local function label(parent, text, font, x, y, width)
@@ -151,7 +155,7 @@ local function label(parent, text, font, x, y, width)
     region:SetWidth(width)
     region:SetJustifyH("LEFT")
     region:SetJustifyV("TOP")
-    region:SetText(text)
+    setControlText(region, text)
     return region
 end
 
@@ -160,7 +164,7 @@ local function checkbox(parent, x, y, width)
     check:SetSize(26, 26)
     check:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     check.optionKey = "autoBuy"
-    label(parent, L.AUTO_BUY, "GameFontHighlight", x + 29, y - 6, width or 400)
+    label(parent, function() return L.AUTO_BUY end, "GameFontHighlight", x + 29, y - 6, width or 400)
     check:SetScript("OnClick", function(self) Options.SetAutoBuy(self:GetChecked()) end)
     checks[#checks + 1] = check
     check:SetChecked(enabled())
@@ -172,7 +176,7 @@ local function openCheckbox(parent, x, y, width)
     check:SetSize(26, 26)
     check:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     check.optionKey = "openAtMerchant"
-    label(parent, L.OPEN_AT_MERCHANT, "GameFontHighlight", x + 29, y - 6, width or 400)
+    label(parent, function() return L.OPEN_AT_MERCHANT end, "GameFontHighlight", x + 29, y - 6, width or 400)
     check:SetScript("OnClick", function(self) Options.SetOpenAtMerchant(self:GetChecked()) end)
     openChecks[#openChecks + 1] = check
     check:SetChecked(openAtMerchant())
@@ -197,26 +201,25 @@ local function button(parent, text, x, y, width, handler)
     local control = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     control:SetSize(width, 24)
     control:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    control:SetText(text)
+    setControlText(control, text)
     control:SetScript("OnClick", handler)
     return control
 end
 
 local function configureGeneral(parent)
-    label(parent, L.SETTINGS_HELP, "GameFontHighlight", 20, -86, 450)
+    label(parent, function() return L.SETTINGS_HELP end, "GameFontHighlight", 20, -86, 450)
     checkbox(parent, 16, -132)
-    label(parent, L.AUTO_BUY_HELP, "GameFontHighlightSmall", 20, -162, 450)
+    label(parent, function() return L.AUTO_BUY_HELP end, "GameFontHighlightSmall", 20, -162, 450)
     openCheckbox(parent, 16, -222)
-    label(parent, L.OPEN_AT_MERCHANT_HELP, "GameFontHighlightSmall", 20, -258, 450)
-    label(parent, L.LANGUAGE, "GameFontNormal", 20, -326, 450)
+    label(parent, function() return L.OPEN_AT_MERCHANT_HELP end, "GameFontHighlightSmall", 20, -258, 450)
+    label(parent, function() return L.LANGUAGE end, "GameFontNormal", 20, -326, 450)
     local selector = button(parent, languageLabel(), 20, -348, 450, function(self) showLanguageMenu(self) end)
     selector.optionKey = "language"
     selector:HookScript("OnHide", function()
         if languageMenu and languageMenu.owner == selector then languageMenu:Hide() end
     end)
     languageButtons[#languageButtons + 1] = selector
-    label(parent, L.LANGUAGE_HELP, "GameFontHighlightSmall", 20, -387, 450)
-    languageNotices[#languageNotices + 1] = label(parent, "", "GameFontNormal", 20, -466, 450)
+    label(parent, function() return L.LANGUAGE_HELP end, "GameFontHighlightSmall", 20, -387, 450)
 end
 
 local function transmutationCheckbox(parent, key, text, x, y)
@@ -230,7 +233,7 @@ local function transmutationCheckbox(parent, key, text, x, y)
 end
 
 local function opacityAdjustment(parent, y)
-    label(parent, L.TRANSMUTATION_OPACITY, "GameFontHighlight", 45, y - 6, 285)
+    label(parent, function() return L.TRANSMUTATION_OPACITY end, "GameFontHighlight", 45, y - 6, 285)
     local function adjust(step)
         local opacity = Options.GetTransmutationOptions().opacity + step
         setTransmutationOption("opacity", math.max(MIN_OPACITY, math.min(MAX_OPACITY, opacity)))
@@ -250,11 +253,11 @@ local function configure(parent)
     general:SetAllPoints(parent)
     transmutations:SetAllPoints(parent)
     configureGeneral(general)
-    transmutationCheckbox(transmutations, "alert", L.TRANSMUTATION_ALERT, 16, -91)
-    transmutationCheckbox(transmutations, "sound", L.TRANSMUTATION_SOUND, 43, -123)
-    transmutationCheckbox(transmutations, "popup", L.TRANSMUTATION_POPUP, 16, -180)
-    label(transmutations, L.TRANSMUTATION_POPUP_HELP, "GameFontHighlightSmall", 45, -215, 400)
-    transmutationCheckbox(transmutations, "locked", L.TRANSMUTATION_LOCK, 16, -267)
+    transmutationCheckbox(transmutations, "alert", function() return L.TRANSMUTATION_ALERT end, 16, -91)
+    transmutationCheckbox(transmutations, "sound", function() return L.TRANSMUTATION_SOUND end, 43, -123)
+    transmutationCheckbox(transmutations, "popup", function() return L.TRANSMUTATION_POPUP end, 16, -180)
+    label(transmutations, function() return L.TRANSMUTATION_POPUP_HELP end, "GameFontHighlightSmall", 45, -215, 400)
+    transmutationCheckbox(transmutations, "locked", function() return L.TRANSMUTATION_LOCK end, 16, -267)
     opacityAdjustment(transmutations, -305)
 
     local generalTab, transmutationTab
@@ -264,8 +267,8 @@ local function configure(parent)
         generalTab:SetEnabled(show)
         transmutationTab:SetEnabled(not show)
     end
-    generalTab = button(parent, L.SETTINGS_GENERAL, 20, -47, 220, function() showTransmutations(false) end)
-    transmutationTab = button(parent, L.TRANSMUTATIONS, 250, -47, 220, function() showTransmutations(true) end)
+    generalTab = button(parent, function() return L.SETTINGS_GENERAL end, 20, -47, 220, function() showTransmutations(false) end)
+    transmutationTab = button(parent, function() return L.TRANSMUTATIONS end, 250, -47, 220, function() showTransmutations(true) end)
     showTransmutations(false)
     parent:SetScript("OnShow", Options.Sync)
 end
@@ -297,7 +300,7 @@ local function showFallbackLanguageMenu(owner)
     end
     if not languageMenu then
         languageMenu = floatingFrame("CraftAutoBuyLanguageMenu", 474, 260)
-        label(languageMenu, L.LANGUAGE, "GameFontNormalLarge", 18, -18, 400)
+        label(languageMenu, function() return L.LANGUAGE end, "GameFontNormalLarge", 18, -18, 400)
         local scroll = CreateFrame("ScrollFrame", nil, languageMenu, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", languageMenu, "TOPLEFT", 18, -48)
         scroll:SetSize(410, 190)
@@ -305,7 +308,7 @@ local function showFallbackLanguageMenu(owner)
         local locales = ns.Locale.GetAvailableLocales()
         content:SetSize(410, (#locales + 1) * 32)
         scroll:SetScrollChild(content)
-        languageChoice(content, "auto", autoLanguageLabel(), 0, 0)
+        languageChoice(content, "auto", autoLanguageLabel, 0, 0)
         for index, entry in ipairs(locales) do
             languageChoice(content, entry.code, entry.name, 0, -index * 32)
         end
@@ -331,7 +334,10 @@ showLanguageMenu = function(owner)
         root:CreateTitle(L.LANGUAGE)
         root:SetScrollMode(240)
         local function selected(code) return language() == code end
-        local function choose(code) Options.SetLanguage(code) end
+        local function choose(code)
+            Options.SetLanguage(code)
+            return MenuResponse and MenuResponse.CloseAll
+        end
         root:CreateRadio(autoLanguageLabel(), selected, choose, "auto")
         for _, entry in ipairs(ns.Locale.GetAvailableLocales()) do
             root:CreateRadio(entry.name, selected, choose, entry.code)
@@ -355,7 +361,7 @@ local function showFallbackMerchantMenu(owner)
         label(merchantMenu, "CraftAutoBuy", "GameFontNormalLarge", 18, -18, 270)
         checkbox(merchantMenu, 14, -50, 270)
         openCheckbox(merchantMenu, 14, -88, 270)
-        button(merchantMenu, L.ADDON_SETTINGS, 18, -153, 290, Options.Open)
+        button(merchantMenu, function() return L.ADDON_SETTINGS end, 18, -153, 290, Options.Open)
         merchantMenu:SetScript("OnShow", Options.Sync)
     end
     if merchantMenu:IsShown() then merchantMenu:Hide(); return end
@@ -389,7 +395,7 @@ function Options.Install()
     if CraftAutoBuyDB.autoBuy == nil then CraftAutoBuyDB.autoBuy = true end
     if CraftAutoBuyDB.openAtMerchant == nil then CraftAutoBuyDB.openAtMerchant = false end
     if not ns.Locale.HasLocale(CraftAutoBuyDB.language) then CraftAutoBuyDB.language = "auto" end
-    applyLanguage()
+    if not languageInitialized then applyLanguage() end
     if not merchantButton and MerchantFrame then
         merchantButton = CreateFrame("Button", "CraftAutoBuyMerchantButton", MerchantFrame, "UIPanelButtonTemplate")
         merchantButton:SetSize(132, 24)

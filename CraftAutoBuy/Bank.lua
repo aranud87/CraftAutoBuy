@@ -167,18 +167,52 @@ function Bank.CancelConfirmation()
     if StaticPopup_Hide then StaticPopup_Hide(POPUP, data) end
 end
 
-function Bank.RequestConfirmation(message, quote, onAccept, onCancel, complement)
+-- Refresh the existing dialog in place. Showing it again would run its
+-- cancellation handler and discard the player's pending choice.
+function Bank.RefreshPopupText(which, data, text, ...)
+    local dialog = StaticPopup_FindVisible and StaticPopup_FindVisible(which, data)
+    if not dialog or dialog.data ~= data then return end
+    dialog:GetTextFontString():SetText(text)
+    for index = 1, select("#", ...) do
+        local label = select(index, ...)
+        if label then
+            StaticPopupDialogs[which]["button" .. index] = label
+            dialog:GetButton(index):SetText(label)
+        end
+    end
+    dialog:Resize()
+end
+
+local function confirmationButtons(choices)
+    return choices and L.BANK_BUY_WITHOUT or L.BANK_OVERRIDE_CONFIRM, L.CANCEL, choices and L.BANK_BUY_COMPLEMENT or nil
+end
+
+local function confirmationText(message, quote, complementQuote)
+    if complementQuote then
+        return L.BANK_BUY_CHOICE_PROMPT
+            .. "\n\n|cff59b3ff" .. (message or "") .. "|r"
+            .. "\n\n|cffffd100" .. L.BANK_BUY_WITHOUT .. "|r\n\n|cffbfbfbf" .. L.BANK_BUY_WITHOUT_HELP .. "|r"
+            .. "\n" .. purchaseContents(quote) .. "\n" .. ns.UI.CostSummary(quote, nil, nil, true)
+            .. "\n\n|cffffd100" .. L.BANK_BUY_COMPLEMENT .. "|r\n\n|cffbfbfbf" .. L.BANK_BUY_COMPLEMENT_HELP .. "|r"
+            .. "\n" .. purchaseContents(complementQuote) .. "\n" .. ns.UI.CostSummary(complementQuote, nil, nil, true)
+    end
+    return L.BANK_OVERRIDE_TITLE .. "\n\n"
+        .. L.BANK_OVERRIDE_PROMPT:format(message or "", ns.UI.CostSummary(quote))
+end
+
+function Bank.RequestConfirmation(message, quote, onAccept, onCancel, complement, withdrawals)
     Bank.CancelConfirmation()
     if not StaticPopupDialogs or not StaticPopup_Show or not ns.UI or not ns.UI.CostSummary then
         if onCancel then onCancel() end
         return false
     end
     local choices = type(complement) == "table" and complement.quote and type(complement.onAccept) == "function"
+    local button1, button2, button3 = confirmationButtons(choices)
     StaticPopupDialogs[POPUP] = {
         text = "%s",
-        button1 = choices and L.BANK_BUY_WITHOUT or L.BANK_OVERRIDE_CONFIRM,
-        button2 = L.CANCEL,
-        button3 = choices and L.BANK_BUY_COMPLEMENT or nil,
+        button1 = button1,
+        button2 = button2,
+        button3 = button3,
         timeout = 0,
         whileDead = true,
         hideOnEscape = true,
@@ -190,21 +224,21 @@ function Bank.RequestConfirmation(message, quote, onAccept, onCancel, complement
         OnHide = function(_, data) finishConfirmation(data, false) end,
     }
     local data = {onAccept = onAccept, onCancel = onCancel,
-        onComplement = choices and complement.onAccept or nil}
+        onComplement = choices and complement.onAccept or nil, complementQuote = choices and complement.quote or nil,
+        message = message, quote = quote, withdrawals = withdrawals}
     pendingConfirmation = data
-    local text
-    if choices then
-        text = L.BANK_BUY_CHOICE_PROMPT
-            .. "\n\n|cff59b3ff" .. (message or "") .. "|r"
-            .. "\n\n|cffffd100" .. L.BANK_BUY_WITHOUT .. "|r\n\n|cffbfbfbf" .. L.BANK_BUY_WITHOUT_HELP .. "|r"
-            .. "\n" .. purchaseContents(quote) .. "\n" .. ns.UI.CostSummary(quote, nil, nil, true)
-            .. "\n\n|cffffd100" .. L.BANK_BUY_COMPLEMENT .. "|r\n\n|cffbfbfbf" .. L.BANK_BUY_COMPLEMENT_HELP .. "|r"
-            .. "\n" .. purchaseContents(complement.quote) .. "\n" .. ns.UI.CostSummary(complement.quote, nil, nil, true)
-    else
-        text = L.BANK_OVERRIDE_TITLE .. "\n\n"
-            .. L.BANK_OVERRIDE_PROMPT:format(message or "", ns.UI.CostSummary(quote))
-    end
+    local text = confirmationText(message, quote, data.complementQuote)
     local dialog = StaticPopup_Show(POPUP, text, nil, data)
     if not dialog then finishConfirmation(data, false); return false end
     return true
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function(translate)
+        local data = pendingConfirmation
+        if not data then return end
+        data.message = Bank.Message({bankWithdrawals = data.withdrawals}) or translate(data.message)
+        Bank.RefreshPopupText(POPUP, data, confirmationText(data.message, data.quote, data.complementQuote),
+            confirmationButtons(data.complementQuote))
+    end)
 end

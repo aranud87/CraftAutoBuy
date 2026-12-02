@@ -7,7 +7,7 @@ local deposit, observer, listenerBound, rendering, updating, updateAgain, contex
 local forcedClosed, wasOpen, combatEvent, castingEvent = false, false, false, false
 local depositThisVisit = false
 local previewDirty, previewKey, previewText, previewReason, previewEmpty = true, nil, nil, nil, true
-local previewPartial, previewTargets, previewRecipes
+local previewPartial, previewTargets, previewRecipes, previewLocale
 local refreshDependents
 local previewRetry, clock, lastContext, guardToken, awaitingFeedback = 0, 0, nil, nil, false
 
@@ -128,13 +128,18 @@ local function preview(request,fresh)
                 if integer(id) and integer(quantity) then previewEmpty=false;shown[id]=quantity end
             end
             if not previewEmpty then previewTargets,previewRecipes=shown,memo.recipes end
-            if not previewEmpty and ns.Bank and type(ns.Bank.Message)=="function" then
-                local read,value=pcall(ns.Bank.Message,{bankWithdrawals=targets})
-                if read then previewText=text(value) end
-            end
-            if not previewEmpty then previewText=previewText or L.BANK_TRANSFER_RECIPE_HINT end
         end
         previewRetry=clock+1
+    end
+    -- Keep the exact quantities already shown. Only the wording of that
+    -- preview changes when another language is selected.
+    local locale=ns.Locale and ns.Locale.GetLocale()
+    if previewTargets and (not previewText or previewLocale~=locale) then
+        previewLocale,previewText=locale,L.BANK_TRANSFER_RECIPE_HINT
+        if ns.Bank and type(ns.Bank.Message)=="function" then
+            local read,value=pcall(ns.Bank.Message,{bankWithdrawals=previewTargets})
+            if read then previewText=text(value) or previewText end
+        end
     end
     return previewText,previewReason,previewEmpty
 end
@@ -416,4 +421,10 @@ function UI.Init()
         ns.BankTransfer.SetListener(transferChanged)
     end
     UI.Refresh()
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function()
+        if deposit and deposit:IsShown() and personalOpen() then UI.Refresh() end
+    end)
 end

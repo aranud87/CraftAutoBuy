@@ -40,6 +40,15 @@ local function height(text, minimum)
     return finite(value) and math.max(minimum, value) or minimum
 end
 
+local function refreshLabels()
+    help:SetText(L.INITIALIZATION_BACKGROUND_HELP)
+    hideButton:SetText(L.INITIALIZATION_HIDE_BUTTON)
+    local label = hideButton:GetFontString()
+    local width = label and label:GetStringWidth()
+    width = finite(width) and width + 24 or 180
+    hideButton:SetSize(math.min(WIDTH - 32, math.max(96, math.ceil(width))), 24)
+end
+
 local function create()
     frame = CreateFrame("Frame", NAME, UIParent, "BackdropTemplate")
     frame:Hide()
@@ -65,9 +74,7 @@ local function create()
 
     title = region(frame, "GameFontNormalLarge", WIDTH - 66)
     title:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -16)
-    title:SetText(L.INITIALIZATION_TITLE)
     help = region(frame, "GameFontHighlightSmall", WIDTH - 32)
-    help:SetText(L.INITIALIZATION_BACKGROUND_HELP)
     status = region(frame, "GameFontHighlight", WIDTH - 32)
 
     bar = CreateFrame("StatusBar", nil, frame)
@@ -82,13 +89,18 @@ local function create()
     percentage:SetPoint("CENTER", bar, "CENTER", 0, 0)
 
     hideButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    hideButton:SetText(L.INITIALIZATION_HIDE_BUTTON)
-    local label = hideButton:GetFontString()
-    local width = label and label:GetStringWidth()
-    width = finite(width) and width + 24 or 180
-    hideButton:SetSize(math.min(WIDTH - 32, math.max(96, math.ceil(width))), 24)
+    refreshLabels()
     hideButton:SetPoint("BOTTOM", frame, "BOTTOM", 0, 14)
     hideButton:SetScript("OnClick", function() frame:Hide() end)
+    if ns.Locale and ns.Locale.OnChanged then
+        ns.Locale.OnChanged(function()
+            refreshLabels()
+            if frame:IsShown() then
+                lastUpdate = nil
+                BootstrapUI.Update()
+            end
+        end)
+    end
 end
 
 local function progress(state)

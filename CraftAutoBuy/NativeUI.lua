@@ -37,7 +37,7 @@ local function snapshot()
         context = {recipes = ns.recipes, key = ns.professionKey,
             prepared = ns.Planner.Prepare and ns.Planner.Prepare(ns.recipes) or nil,
             limits = ns.API.RecipeLimits and ns.API.RecipeLimits(ns.professionKey),
-            inventory = inventory, bank = bank, counts = {}, bankMessages = {}, needsBank = {}, projections = {}}
+            inventory = inventory, bank = bank, counts = {}, withdrawals = {}, needsBank = {}, projections = {}}
     end
     return context
 end
@@ -167,7 +167,7 @@ local function recipeCount(id)
         local count, plan = ns.Planner.MaxCrafts(planned, inventory, ns.vendorItems, id, LIMIT, bank, current.limits)
         current.counts[id] = count
         if plan and next(plan.bankWithdrawals or {}) then
-            current.bankMessages[id] = ns.Bank and ns.Bank.Message(plan) or L.BANK_NOTICE
+            current.withdrawals[id] = plan.bankWithdrawals
             -- The preferred plan can withdraw vials or an intermediate even
             -- though bags + PNJ can make the same displayed quantity. Blue
             -- describes a necessary withdrawal, not that preference.
@@ -175,7 +175,7 @@ local function recipeCount(id)
             current.needsBank[id] = not bagsPlan.craftable
         end
     end
-    return current.counts[id], current.bankMessages[id], current.needsBank[id] == true
+    return current.counts[id], current.withdrawals[id], current.needsBank[id] == true
 end
 
 local function projectionBatch(id, key)
@@ -233,7 +233,7 @@ local function restoreRow(row, state)
     if state.width and row.Label.GetWidth and row.Label:GetWidth() == state.appliedWidth then
         row.Label:SetWidth(state.width)
     end
-    state.appliedLabel, state.appliedCount, state.appliedWidth, state.potential, state.bankMessage, state.needsBank = nil, nil, nil, nil, nil, nil
+    state.appliedLabel, state.appliedCount, state.appliedWidth, state.potential, state.withdrawals, state.needsBank = nil, nil, nil, nil, nil, nil
 end
 
 local function publicWidth(value)
@@ -295,8 +295,8 @@ local function applyRow(row, nativeCountUpdated, initialized)
     if row.Label.GetWidth and row.Label:GetWidth() ~= state.appliedWidth then state.width = row.Label:GetWidth() end
     if ns.NativeSearchViewport then ns.NativeSearchViewport.CheckLabelAfterLayout(row, initialized) end
     local id = rowRecipeID(row)
-    local potential, bankMessage, needsBank
-    if id then potential, bankMessage, needsBank = recipeCount(id) end
+    local potential, withdrawals, needsBank
+    if id then potential, withdrawals, needsBank = recipeCount(id) end
     if not potential or potential <= 0 then restoreRow(row, state); return end
     local direct = 0
     if C_TradeSkillUI and C_TradeSkillUI.GetCraftableCount then
@@ -304,7 +304,7 @@ local function applyRow(row, nativeCountUpdated, initialized)
         if ok and type(value) == "number" and not (issecretvalue and issecretvalue(value)) then direct = value end
     end
     state.direct, state.potential = direct, potential
-    state.bankMessage, state.needsBank = bankMessage, needsBank
+    state.withdrawals, state.needsBank = withdrawals, needsBank
     local color = needsBank and BLUE or GREEN
     state.appliedCount = color .. " [" .. potential .. (potential >= LIMIT and "+" or "") .. "] " .. RESET
     row.Count:SetText(state.appliedCount)
@@ -325,19 +325,65 @@ local function applyRow(row, nativeCountUpdated, initialized)
     end
 end
 
-local function addTooltipLines(row, direct, potential, bankMessage, needsBank)
-    if not GameTooltip or not GameTooltip.AddLine then return end
-    if GameTooltip.IsShown and not GameTooltip:IsShown() and GameTooltip.SetOwner then
-        GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    end
-    GameTooltip:AddLine("CraftAutoBuy", 1, .82, 0)
-    GameTooltip:AddLine((L.CRAFTABLE_NOW):format(direct or 0), 1, 1, 1)
-    if needsBank then
-        GameTooltip:AddLine((L.CRAFTABLE_WITH_VENDORS):format(potential or 0, (potential or 0) >= LIMIT and "+" or ""), .35, .7, 1)
+local function rowTooltip(tip, state)
+    tip:AddLine("CraftAutoBuy", 1, .82, 0)
+    tip:AddLine(L.CRAFTABLE_NOW:format(state.direct or 0), 1, 1, 1)
+    local amount = L.CRAFTABLE_WITH_VENDORS:format(state.potential, state.potential >= LIMIT and "+" or "")
+    if state.needsBank then
+        tip:AddLine(amount, .35, .7, 1)
     else
-        GameTooltip:AddLine((L.CRAFTABLE_WITH_VENDORS):format(potential or 0, (potential or 0) >= LIMIT and "+" or ""), .5, 1, .5)
+        tip:AddLine(amount, .5, 1, .5)
     end
-    if bankMessage then GameTooltip:AddLine(bankMessage, .35, .7, 1, true) end
+    if state.withdrawals then
+        local message = ns.Bank and ns.Bank.Message({bankWithdrawals = state.withdrawals}) or L.BANK_NOTICE
+        tip:AddLine(message, .35, .7, 1, true)
+    end
+end
+
+local function reagentTooltip(tip, state)
+    local projection = state.projection
+    tip:AddLine(L.REAGENT_TOOLTIP_TITLE, 1, .82, 0)
+    tip:AddLine(L.REAGENT_TOOLTIP_EXPLANATION, 1, 1, 1, true)
+    tip:AddLine(L.NATIVE_QUANTITY_HELP, 1, 1, 1, true)
+    local sources = NativeUI.FormatSources(projection.bank, projection.vendorSource, true, projection.purchaseNeeded, true)
+    if sources ~= "" then
+        tip:AddLine(sources, 1, .82, 0, true)
+        tip:AddLine(L.REAGENT_SOURCE_HELP, 1, 1, 1, true)
+    end
+    local vendorHint = NativeUI.VendorHint(projection.itemID)
+    if vendorHint then tip:AddLine(vendorHint, 1, 1, 1, true) end
+end
+
+local tipOwner, tipState, tipDraw, tipFirst, tipLast, tipHeader
+local function appendTooltip(state, draw)
+    if not GameTooltip or not GameTooltip.AddLine then return end
+    if GameTooltip.GetLeftLine and GameTooltip.GetOwner and GameTooltip.NumLines then
+        tipOwner, tipState, tipDraw, tipFirst = GameTooltip:GetOwner(), state, draw, GameTooltip:NumLines() + 1
+    else
+        tipOwner, tipFirst = nil, nil
+    end
+    draw(GameTooltip, state)
+    GameTooltip:Show()
+    if tipFirst then
+        tipLast = GameTooltip:NumLines()
+        tipHeader = draw == rowTooltip and "CraftAutoBuy" or L.REAGENT_TOOLTIP_TITLE
+    end
+end
+
+local function refreshTooltip()
+    if not tipOwner or not GameTooltip or not GameTooltip:IsShown() or GameTooltip:GetOwner() ~= tipOwner then return end
+    if (tipDraw == rowTooltip and not tipState.potential) or (tipDraw == reagentTooltip and not tipState.projection) then return end
+    local line = GameTooltip:GetLeftLine(tipFirst)
+    local header = line and line:GetText()
+    if (issecretvalue and issecretvalue(header)) or not header or header ~= tipHeader then return end
+    -- Leave the native spell/item details and additions from other addons
+    -- intact. Rewrite only the lines appended by the most recent CAB hover.
+    local index = tipFirst
+    tipDraw({AddLine = function(_, text)
+        if index <= tipLast and index <= GameTooltip:NumLines() then GameTooltip:GetLeftLine(index):SetText(text) end
+        index = index + 1
+    end}, tipState)
+    tipHeader = line:GetText()
     GameTooltip:Show()
 end
 
@@ -352,7 +398,10 @@ local function attachRow(row, initialized)
         if row.HookScript then
             row:HookScript("OnEnter", function(self)
                 local state = rowStates[self]
-                if active() and state and state.potential then addTooltipLines(self, state.direct, state.potential, state.bankMessage, state.needsBank) end
+                if active() and state and state.potential and GameTooltip then
+                    if GameTooltip.IsShown and not GameTooltip:IsShown() then GameTooltip:SetOwner(self, "ANCHOR_RIGHT") end
+                    appendTooltip(state, rowTooltip)
+                end
             end)
         end
     end
@@ -657,20 +706,7 @@ local function attachSlot(slot)
         if slot.Button and slot.Button.HookScript then
             slot.Button:HookScript("OnEnter", function()
                 local state = slotStates[slot]
-                if active() and state and state.projection and GameTooltip and GameTooltip.AddLine then
-                    GameTooltip:AddLine(L.REAGENT_TOOLTIP_TITLE, 1, .82, 0)
-                    GameTooltip:AddLine(L.REAGENT_TOOLTIP_EXPLANATION, 1, 1, 1, true)
-                    GameTooltip:AddLine(L.NATIVE_QUANTITY_HELP, 1, 1, 1, true)
-                    local sources = NativeUI.FormatSources(state.projection.bank, state.projection.vendorSource, true,
-                        state.projection.purchaseNeeded, true)
-                    if sources ~= "" then
-                        GameTooltip:AddLine(sources, 1, .82, 0, true)
-                        GameTooltip:AddLine(L.REAGENT_SOURCE_HELP, 1, 1, 1, true)
-                    end
-                    local vendorHint = NativeUI.VendorHint(state.projection.itemID)
-                    if vendorHint then GameTooltip:AddLine(vendorHint, 1, 1, 1, true) end
-                    GameTooltip:Show()
-                end
+                if active() and state and state.projection then appendTooltip(state, reagentTooltip) end
             end)
         end
     end
@@ -779,4 +815,14 @@ function NativeUI.Refresh()
         end
     end
     updateSlots(form)
+end
+
+if ns.Locale and ns.Locale.OnChanged then
+    ns.Locale.OnChanged(function()
+        -- Localize the open form using its cached projection. List counts, the
+        -- prepared recipe index and any pending scroll refresh remain valid.
+        local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+        if context and page and (not page.IsVisible or page:IsVisible()) then updateSlots(ns.API.GetForm()) end
+        refreshTooltip()
+    end)
 end

@@ -1,6 +1,6 @@
 # CraftAutoBuy
 
-**Version 1.5.1 pour WoW Forever.**
+**Version 1.5.2 pour WoW Forever.**
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,
@@ -435,7 +435,8 @@ Saisis **`/cab`** pour ouvrir les réglages :
   fournitures de craft reconnues. Le contenu du marchand est utilisé, pas son
   titre. Activer l'option chez un vendeur déjà ouvert attend la visite suivante.
 - **Langue** : suit le client en mode Automatique, ou utilise le paquet choisi.
-  La préférence est enregistrée par personnage et s'applique après `/reload`.
+  Le changement est immédiat, y compris dans les fenêtres déjà ouvertes.
+  CAB mémorise le choix pour ce personnage.
 
 Dans la section **Transmutations**, l’**Alerte de transmutation**, le son et
 la **Fenêtre de transmutations** sont activés par défaut. Tu peux régler
