@@ -189,10 +189,26 @@ local function markUnsupported()
 end
 
 -- GetNumPoints and GetPoint read anchor definitions and resolve no rectangle.
-local function applyGeometry(height)
+local function readAnchor()
     local relative, relativePoint, x, y = bottomLeftAnchor()
     if type(relative) ~= "table" or type(relativePoint) ~= "string"
         or type(x) ~= "number" or type(y) ~= "number" or secret(x) or secret(y) then
+        return nil
+    end
+    return relative, relativePoint, x, y
+end
+
+-- True when the list is no longer where CAB's last change put it.
+local function anchorMoved()
+    local saved = layout.saved
+    local relative, relativePoint, x, y = readAnchor()
+    return not relative or relative ~= saved.relative or relativePoint ~= saved.relativePoint
+        or math.abs(x - saved.x) > .5 or math.abs(y - (saved.y + layout.applied)) > .5
+end
+
+local function applyGeometry(height)
+    local relative, relativePoint, x, y = readAnchor()
+    if not relative then
         markUnsupported()
         return
     end
@@ -201,8 +217,7 @@ local function applyGeometry(height)
         if layout.applied ~= 0 then markUnsupported(); return end
         saved = {relative = relative, relativePoint = relativePoint, x = x, y = y}
         layout.saved = saved
-    elseif relative ~= saved.relative or relativePoint ~= saved.relativePoint
-        or math.abs(x - saved.x) > .5 or math.abs(y - (saved.y + layout.applied)) > .5 then
+    elseif anchorMoved() then
         -- Another add-on moved the list since CAB's last change. Leave it alone.
         markUnsupported()
         return
@@ -685,7 +700,9 @@ local function build()
     noteText:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 6, -1)
     noteText:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -6, -1)
     noteText:SetJustifyH("LEFT")
-    noteText:SetWordWrap(false)
+    -- Some translations need a second line in the 280 px list.
+    noteText:SetWordWrap(true)
+    noteText:SetMaxLines(2)
     noteText:Hide()
 
     box = CreateFrame("Frame", nil, content, "WowScrollBoxList")
@@ -734,13 +751,19 @@ end
 
 local function setBoxTop(withNote)
     box:ClearAllPoints()
-    box:SetPoint("TOPLEFT", content, "TOPLEFT", 4, withNote and -41 or -29)
+    if withNote then
+        -- Below the note, which takes one or two lines: -41 for one line.
+        box:SetPoint("TOPLEFT", noteText, "BOTTOMLEFT", -6, -3)
+    else
+        box:SetPoint("TOPLEFT", content, "TOPLEFT", 4, -29)
+    end
     box:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -16, 1)
 end
 
+-- ScrollBoxConstants.DiscardScrollPosition is false: a false or nil flag
+-- scrolls back to the top, as the native list does on a new search.
 local function setProvider(provider, discard)
-    local constants = ScrollBoxConstants or {}
-    box:SetDataProvider(provider, discard and constants.DiscardScrollPosition or constants.RetainScrollPosition)
+    box:SetDataProvider(provider, not discard)
 end
 
 local function showEmpty(text)
@@ -861,6 +884,10 @@ local function flushInner()
     local padMode = gamepad()
     local active = not failed and not padMode and source ~= "external"
     local effective = active and mode or "learned"
+    -- Another add-on may move the list while CAB's layout is in place.
+    if layout.saved and layout.applied > 0 and not layout.unsupported and anchorMoved() then
+        markUnsupported()
+    end
     if effective == "all" and layout.unsupported then effective = "learned" end
     local desired = desiredHeight(mode, source)
     local combat = inCombat()
@@ -959,7 +986,9 @@ end
 local function radioLabel(value)
     if value == "all" then return L.NATIVE_RECIPES_ALL end
     if value == "learned" then return L.NATIVE_RECIPES_LEARNED end
-    if cache and cache.key == ns.API.GetProfessionKey() then
+    -- Only a read for the current skill line, recipes and source is counted.
+    local key = ns.API.GetProfessionKey()
+    if cache and key and cache.key == key and cacheKey == currentCacheKey(key) then
         return L.NATIVE_RECIPES_UNLEARNED_COUNT:format(#cache.records)
     end
     return L.NATIVE_RECIPES_UNLEARNED
