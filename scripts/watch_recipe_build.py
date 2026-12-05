@@ -2,8 +2,10 @@
 
 Print one JSON summary with a builds entry for each version/configuration
 and its regions. updated_regions records first sightings and rollouts, even
-when recipe data is cached. Exit 0 on success, 2 for pending upstream data,
-or 1 for a local error. No addon files are written.
+when recipe data is cached. The changed/identical result compares the exports
+with the canonical index. For a pinned build, matches_build_pins separately
+compares the capture with that build's own pins. Exit 0 on success, 2 for
+pending upstream data, or 1 for a local error. No addon files are written.
 """
 import argparse
 import csv
@@ -208,7 +210,8 @@ def summary(report, path, status):
     return {"status": status, "result": report["status"], "version": report["version"], "report": str(path),
             "blizzard_build_config": report["blizzard_build_config"],
             "identical_exports": len(report["sources"]) - len(changed), "changed_sources": changed,
-            "index_accepts_build": report["version"] in (gen.VERSION, *gen.COMPATIBLE_VERSIONS),
+            "index_accepts_build": gen.accepts_build(report["version"]),
+            "matches_build_pins": report["matches_build_pins"],
             "recipe_changes": report["recipe_changes"], "next_step": report["next_step"]}
 
 
@@ -263,12 +266,20 @@ def watch_build(state_dir, version, config, regions, checked, baseline, get_cata
             changed = [table for table, data in sources.items() if data["sha256"] != data["index_sha256"]]
             changes = compare_recipes(rows, target)
             result = "changed" if changed else "identical"
-            if changed:
+            matches_build_pins = None
+            accepted = gen.accepts_build(version)
+            if accepted or version in (gen.VERSION, *gen.COMPATIBLE_VERSIONS):
+                pins = gen.source_hashes(version)
+                matches_build_pins = all(data["sha256"] == pins[table] for table, data in sources.items())
+            if matches_build_pins and accepted:
+                next_step = (f"These exports match the pins for this build. The local index requires "
+                             f"interface {gen.INTERFACE} at runtime.")
+            elif matches_build_pins is False:
+                next_step = "Review these exports against the pins for this build before using the captured recipe data."
+            elif changed:
                 next_step = "Review changed exports and candidate IDs before preparing a new index."
             elif version.rsplit(".", 1)[0] != gen.VERSION.rsplit(".", 1)[0]:
                 next_step = "Matching exports on a new game version. Review its interface and APIs before adapting the addon."
-            elif version in (gen.VERSION, *gen.COMPATIBLE_VERSIONS):
-                next_step = "This version is already accepted by the local index."
             else:
                 next_step = (f"Confirm client interface {gen.INTERFACE}, then use the captured CSVs to "
                              "verify and test a compatibility release.")
@@ -280,6 +291,7 @@ def watch_build(state_dir, version, config, regions, checked, baseline, get_cata
                       "versions_url": VERSIONS_URL, "wago_catalogue_url": BUILDS_URL,
                       "checked_utc": checked, "baseline": baseline, "status": result,
                       "exports": destination.name, "sources": sources, "changed_sources": changed,
+                      "matches_build_pins": matches_build_pins,
                       "recipe_changes": changes, "next_step": next_step}
             write_json(path, report)
             pending_path.unlink(missing_ok=True)
@@ -297,7 +309,7 @@ def watch(state_dir, refresh=False):
     except Pending as error:
         return {**record_pending(state_dir, None, None, checked, str(error), list(REGIONS)), "builds": []}
     (state_dir / "last-pending.json").unlink(missing_ok=True)
-    baseline = {"capture_schema": 2, "version": gen.VERSION, "source_hashes": gen.SOURCE_HASHES,
+    baseline = {"capture_schema": 3, "version": gen.VERSION, "source_hashes": gen.SOURCE_HASHES,
                 "generator_sha256": hashlib.sha256(Path(gen.__file__).read_bytes()).hexdigest()}
     get_catalogue = cache(wago_builds)
     get_reference = cache(lambda: baseline_rows(state_dir))

@@ -556,13 +556,20 @@ function API.GetRecipeIndexBuild()
     if not ok or (issecretvalue and (issecretvalue(build) or issecretvalue(interface))) then return nil end
     if type(build) == "string" and build:match("^%d+$") then build = tonumber(build) end
     if not positiveInteger(build) or not positiveInteger(interface) then return nil end
+    -- Keep all readers (including catalogue invalidation) on the same data.
+    -- An old SavedVariables backgroundBuild remains valid on its own index.
+    local indexes = ns.RecipeIndexes
+    if indexes then
+        ns.RecipeIndex = build >= indexes.current.firstBuild and indexes.current or indexes.previous
+    end
     local index = ns.RecipeIndex
     local compatible = type(index) == "table" and index.compatibleBuilds
     if type(index) ~= "table" or index.schema ~= 1 or type(index.professions) ~= "table"
         or not positiveInteger(index.build) or interface ~= index.interface then
         return nil, build, interface
     end
-    if build == index.build or (type(compatible) == "table" and compatible[build] == true) then
+    if (build == index.build and index.buildVerified ~= false)
+        or (type(compatible) == "table" and compatible[build] == true) then
         return index.build, build, interface
     end
     if type(version) ~= "string" or (issecretvalue and issecretvalue(version))
@@ -575,7 +582,8 @@ function API.GetRecipeIndexBuild()
         if not positiveInteger(verifiedBuild) or verified ~= true then return nil, build, interface end
         latest = math.max(latest, verifiedBuild)
     end
-    return nil, build, interface, build > latest and index.build or nil
+    local withinUpdatedData = index.firstBuild and build >= index.firstBuild
+    return nil, build, interface, (withinUpdatedData or build > latest) and index.build or nil
 end
 
 local function backgroundSpellIDs(spells)

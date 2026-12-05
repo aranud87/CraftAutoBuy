@@ -3,7 +3,9 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.5.2**.
+Version **1.5.3**. On Forever 1.60.1 builds **71139** and **71309**, CAB can
+find learned recipes with profession windows closed. When you update, CAB
+keeps your character's catalogue and refreshes any provisional profession records.
 
 When you reopen a profession, Blizzard selects the recipe. When a search is
 longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
@@ -71,7 +73,10 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. Version **1.5.2**.
+dans **World of Warcraft: Forever**. Version **1.5.3**. Sur les builds
+**71139** et **71309** de Forever 1.60.1, CAB retrouve les recettes apprises
+même quand les métiers sont fermés. La mise à jour conserve le catalogue du
+personnage et actualise les métiers dont la lecture était encore provisoire.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,

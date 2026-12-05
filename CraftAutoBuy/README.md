@@ -1,6 +1,9 @@
 # CraftAutoBuy
 
-**Version 1.5.2 pour WoW Forever.**
+**Version 1.5.3 pour WoW Forever.** Sur les builds **71139** et **71309** de
+Forever 1.60.1, CAB retrouve les recettes apprises même quand les métiers sont
+fermés. À la mise à jour, CAB conserve le catalogue du personnage et actualise
+les métiers dont la lecture était encore provisoire.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,
@@ -197,9 +200,13 @@ ce catalogue. La banque est indépendante : l'initialisation ne lit pas une banq
 fermée et ne remplace pas la première visite nécessaire pour en mémoriser le
 contenu.
 
-La lecture complète en arrière-plan est vérifiée sur **Forever 1.60.1**, builds
-**70938**, **71037** et **71091**. Sur un build plus récent de la même version
-et de la même interface, CAB peut déjà retrouver une partie de tes recettes,
+Sur **Forever 1.60.1**, interface **16001**, CAB utilise un index complet pour
+la lecture en arrière-plan. Les builds **70938**, **71037** et **71091** utilisent
+l’index d’origine. Les builds **71139** et **71309** utilisent l’index qui ajoute
+le sort **1294289** aux recettes à vérifier en Travail du cuir. CAB consulte le
+grimoire et la fiche de fabrication du personnage avant d’afficher une recette.
+Sur un build plus récent encore non vérifié de la même version et de la même
+interface, CAB peut déjà retrouver une partie de tes recettes,
 métiers fermés. Le rappel indique le numéro du build et les métiers dont le
 catalogue est encore provisoire. Ouvre une fois chaque métier indiqué. CAB lit
 alors toute sa liste, y compris les recettes ajoutées par la mise à jour, sans

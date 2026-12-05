@@ -3,6 +3,8 @@
 Only numeric recipe candidates and explicit skill-line relations are shipped.
 The source CSVs and the detailed provenance manifest stay under .tools/.
 Run again without network access with --offline, or verify with --check.
+With --check --verify-target VERSION, pass --interface N for the client gate
+or --data-only to compare exports without making a client compatibility claim.
 """
 
 import argparse
@@ -17,15 +19,22 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.60.1.70938"
-BUILD = 70938
+VERSION = "1.60.1.71309"
+BUILD = 71309
 INTERFACE = 16001
 SCHEMA = 1
-COMPATIBLE_VERSIONS = ("1.60.1.71037", "1.60.1.71091")
+COMPATIBLE_VERSIONS = ("1.60.1.71139",)
+PREVIOUS_VERSION = "1.60.1.70938"
+PREVIOUS_ALIASES = ("1.60.1.71037", "1.60.1.71091")
+# Evidence for the client gate is independent of the DB2 hashes.
+CLIENT_INTERFACE_EVIDENCE = {
+    "1.60.1.71139": "CraftAutoBuy client SavedVariables: nativeBuild 71139 and nativeInterface 16001",
+    "1.60.1.71309": 'In-game /dump GetBuildInfo(): [1]="1.60.1", [2]="71309", [3]="Dec  4 2026", [4]=16001',
+}
 SOURCE_DIR = ROOT / ".tools/reviews/codex-1.0.1/recipe-index-source"
 OUTPUT = ROOT / "CraftAutoBuy/RecipeIndex.lua"
 SOURCE_HASHES = {
-    "SkillLineAbility": "6696abd03ef90ad250a12ac23778616c292c46f6a0082130fbe187c96ead0aa0",
+    "SkillLineAbility": "ecdc96fca011a72281802b0a10e6e36dbcc9c072c2dfae93b5ceaa9f31aa74e7",
     "SkillLine": "f3867d43ab42d1f5278e6e5028d0151bc06e4ef8e5cbd790a20df6ee57aa654d",
     "SpellEffect-TradeSkill": "f424e9775d219f0a8a0a54389fd3c8abf9040722a48846a1b169ce504ffbb682",
     "SpellEffect-4036": "af620b6404acf96b9b7fa0b5f71ea54160d7af45d96a6cecc680d287a1ca6d72",
@@ -36,6 +45,23 @@ SOURCE_HASHES = {
     "SpellEffect-1278062": "1d332181935055fee504b0b896a38ffe4840c17c832a99e1b51224a48985807a",
     "SpellEffect-1278068": "d9d88ed303d402eb588597f343870ed49b4535fb7584258e79bf0fc4a4ef5d06",
 }
+PREVIOUS_SOURCE_HASHES = {
+    **SOURCE_HASHES,
+    "SkillLineAbility": "6696abd03ef90ad250a12ac23778616c292c46f6a0082130fbe187c96ead0aa0",
+}
+
+
+def source_hashes(version):
+    if version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES):
+        return PREVIOUS_SOURCE_HASHES
+    return SOURCE_HASHES
+
+
+def accepts_build(version):
+    return version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES) or (
+        version in (VERSION, *COMPATIBLE_VERSIONS) and version in CLIENT_INTERFACE_EVIDENCE)
+
+
 # The twelve primary/secondary professions present in this Forever build.
 # Racial, riding, class-only (e.g. Poisons) and test skill lines are excluded.
 PROFESSIONS = (129, 164, 165, 171, 182, 185, 186, 197, 202, 333, 356, 393)
@@ -57,10 +83,11 @@ def source_rows(table, data):
     return rows
 
 
-def verified_rows(table, data):
+def verified_rows(table, data, version=VERSION):
     actual = hashlib.sha256(data).hexdigest()
-    if actual != SOURCE_HASHES[table]:
-        raise ValueError(f"{table}: SHA256 {actual}, expected {SOURCE_HASHES[table]}")
+    expected = source_hashes(version)[table]
+    if actual != expected:
+        raise ValueError(f"{table}: SHA256 {actual}, expected {expected}")
     return source_rows(table, data)
 
 
@@ -83,7 +110,7 @@ def load_sources(directory, offline=False, version=VERSION):
             raise ValueError(f"Missing pinned source: {path}")
         else:
             data = download_source(table, version)
-        rows[table] = verified_rows(table, data)
+        rows[table] = verified_rows(table, data, version)
         blobs[table] = data
     return rows, blobs
 
@@ -184,32 +211,66 @@ def build_index(rows):
     return {key: sorted(values) for key, values in recipes.items()}, parents, details
 
 
-def render_lua(recipes, parents):
-    compatible = ", ".join(f"[{version.rsplit('.', 1)[1]}] = true" for version in COMPATIBLE_VERSIONS)
+def render_profile(binding, version, aliases, recipes, parents, previous=None):
+    build = int(version.rsplit(".", 1)[1])
+    compatible = ", ".join(f"[{v.rsplit('.', 1)[1]}] = true" for v in aliases if accepts_build(v))
     lines = [
-        "local _, ns = ...",
-        "",
-        "-- Generated numeric candidates, not proof that the character knows a recipe.",
-        f"-- Source: wago.tools DB2 SkillLineAbility + SkillLine + SpellEffect, build {VERSION}.",
-        "-- Generator: scripts/generate_recipe_index.py; pinned SHA256 provenance stays local.",
-        "-- Includes categorized profession abilities, excluding proven open/rank-only spells.",
-        "-- Learned state and recipe schematics must still be read from the client.",
-        "ns.RecipeIndex = {",
-        f"    schema = {SCHEMA}, interface = {INTERFACE}, build = {BUILD},",
-        f'    version = "{VERSION}",',
-        "    -- These client builds use byte-identical source exports (verified by SHA256).",
+        f"{binding} = {{",
+        f"    schema = {SCHEMA}, interface = {INTERFACE}, build = {build},",
+        f'    version = "{version}",',
         f"    compatibleBuilds = {{ {compatible} }},",
-        "    professions = {",
     ]
+    if previous:
+        first = min(int(v.rsplit(".", 1)[1]) for v in (version, *aliases))
+        lines.append(f"    firstBuild = {first},")
+        lines.append(f"    buildVerified = {str(accepts_build(version)).lower()},")
+    lines.append("    professions = {")
     for key, ids in sorted(recipes.items()):
+        if previous and key in previous[0]:
+            base = previous[0][key]
+            expression = f"ns.RecipeIndex.professions[{key}]"
+            if base != ids:
+                removed = ", ".join(f"[{spell}] = true" for spell in sorted(set(base) - set(ids)))
+                added = ", ".join(map(str, sorted(set(ids) - set(base))))
+                expression = f"updateSpells({expression}, {{{removed}}}, {{{added}}})"
+            lines.append(f"        [{key}] = {expression},")
+            continue
         lines.append(f"        [{key}] = {{")
         for start in range(0, len(ids), 12):
             lines.append("            " + ", ".join(map(str, ids[start:start + 12])) + ",")
         lines.append("        },")
-    lines.extend(["    },", "    parents = {"])
-    for key, parent in sorted(parents.items()):
-        lines.append(f"        [{key}] = {parent},")
-    lines.extend(["    },", "}", ""])
+    lines.append("    },")
+    if previous and parents == previous[1]:
+        lines.append("    parents = ns.RecipeIndex.parents,")
+    else:
+        lines.append("    parents = {")
+        for key, parent in sorted(parents.items()):
+            lines.append(f"        [{key}] = {parent},")
+        lines.append("    },")
+    return [*lines, "}", ""]
+
+
+def render_lua(recipes, parents, previous_recipes, previous_parents):
+    lines = [
+        "local _, ns = ...", "",
+        "-- Generated by scripts/generate_recipe_index.py from pinned Wago DB2 exports.",
+        "-- Learned state and recipe schematics must still be read from the client.",
+    ]
+    lines.extend(render_profile("ns.RecipeIndex", PREVIOUS_VERSION, PREVIOUS_ALIASES, previous_recipes, previous_parents))
+    lines.extend([
+        "local function updateSpells(previous, removed, added)",
+        "    local spells = {}",
+        "    for _, id in ipairs(previous) do",
+        "        if not removed[id] then spells[#spells + 1] = id end",
+        "    end",
+        "    for _, id in ipairs(added) do spells[#spells + 1] = id end",
+        "    table.sort(spells)",
+        "    return spells",
+        "end", "",
+    ])
+    lines.extend(render_profile("local current", VERSION, COMPATIBLE_VERSIONS, recipes, parents,
+                                (previous_recipes, previous_parents)))
+    lines.extend(["ns.RecipeIndexes = {previous = ns.RecipeIndex, current = current}", ""])
     return "\n".join(lines).encode("utf-8")
 
 
@@ -218,9 +279,18 @@ def source_evidence(table, version, data):
             "bytes": len(data), "rows": len(source_rows(table, data))}
 
 
-def manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua):
+def manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua, previous_blobs, previous_index):
     return {
         "schema": SCHEMA, "interface": INTERFACE, "build": BUILD, "version": VERSION,
+        "client_interface_evidence": CLIENT_INTERFACE_EVIDENCE,
+        "client_interface_status": "confirmed" if accepts_build(VERSION) else "unconfirmed",
+        "in_game_addon_test": (
+            "On 1.60.1.71309 with interface 16001, CraftAutoBuyDB.initialization.complete was true. "
+            "/cab debug reported 58 Cooking recipes read and cached. The player saw a recipe and its reagents "
+            "in the CraftAutoBuy tab. That character had native profession records and did not know spell 1294289. "
+            "With professions closed, the player subsequently confirmed a Mining record with "
+            "backgroundBuild 71309 and a nonempty recipe list."
+        ),
         "identical_source_versions": list(COMPATIBLE_VERSIONS),
         "compatible_sources": {
             version: {table: source_evidence(table, version, data) for table, data in sources.items()}
@@ -229,6 +299,16 @@ def manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua):
         "sources": {table: {"url": source_url(table), "sha256": SOURCE_HASHES[table],
                              "bytes": len(blobs[table]), "rows": len(rows[table])}
                     for table in SOURCE_HASHES},
+        "previous_index": {
+            "version": PREVIOUS_VERSION, "identical_source_versions": list(PREVIOUS_ALIASES),
+            "total_profession_candidates": sum(map(len, previous_index[0].values())),
+            "unique_spell_ids": len(set().union(*previous_index[0].values())),
+            "parents": previous_index[1],
+            "sources_by_version": {
+                version: {table: source_evidence(table, version, data) for table, data in sources.items()}
+                for version, sources in previous_blobs.items()
+            },
+        },
         "policy": {
             "profession_skill_lines": list(PROFESSIONS),
             "include": "positive TradeSkillCategoryID in a selected profession or its explicit child",
@@ -259,14 +339,18 @@ def verify_target(version, interface, directory, baseline, fetch=False):
         else:
             data = path.read_bytes()
         evidence = source_evidence(table, version, data)
-        sources[table] = {**evidence, "index_sha256": SOURCE_HASHES[table]}
+        sources[table] = {**evidence, "index_sha256": source_hashes(version)[table]}
         if data != expected:
             differences.append(table)
+    accepted = accepts_build(version)
     return {
         "version": version, "interface": interface, "index_interface": INTERFACE,
-        "index_version": VERSION, "sources": sources, "changed_sources": differences,
+        "index_version": PREVIOUS_VERSION if version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES) else VERSION,
+        "sources": sources, "changed_sources": differences,
         "source_mode": "fresh Wago downloads" if fetch else "local exports",
-        "index_accepts_build": version == VERSION or version in COMPATIBLE_VERSIONS,
+        "index_accepts_build": accepted,
+        "client_gate_matches": None if interface is None else accepted and interface == INTERFACE,
+        "comparison": "data only" if interface is None else "data and supplied client interface",
     }
 
 
@@ -277,21 +361,23 @@ def main(argv=None):
     parser.add_argument("--source-dir", type=Path, default=SOURCE_DIR)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--verify-target", metavar="VERSION", help="Compare a full target version with the shipped index")
-    parser.add_argument("--interface", type=int, help="Interface reported by the target client")
+    target_mode = parser.add_mutually_exclusive_group()
+    target_mode.add_argument("--interface", type=int, help="Check the target gate using the interface reported by the client")
+    target_mode.add_argument("--data-only", action="store_true", help="Compare target exports without checking the client gate")
     parser.add_argument("--target-source-dir", type=Path, help="Directory for target exports")
     parser.add_argument("--fetch-target", action="store_true", help="Download each target export anew into an empty directory")
     parser.add_argument("--target-report", type=Path, help="Write the target comparison as JSON")
     args = parser.parse_args(argv)
     if args.verify_target:
-        if not args.check or args.interface is None or args.interface <= 0:
-            parser.error("--verify-target requires --check and a positive --interface")
+        if not args.check or not (args.data_only or (args.interface is not None and args.interface > 0)):
+            parser.error("--verify-target requires --check and either a positive --interface or --data-only")
         if args.fetch_target:
             if not args.target_source_dir or args.target_source_dir.resolve() == args.source_dir.resolve():
                 parser.error("--fetch-target requires a separate --target-source-dir")
             args.target_source_dir.mkdir(parents=True, exist_ok=True)
             if any(args.target_source_dir.iterdir()):
                 parser.error("--fetch-target requires an empty --target-source-dir")
-    elif args.interface is not None or args.target_source_dir or args.fetch_target or args.target_report:
+    elif args.interface is not None or args.data_only or args.target_source_dir or args.fetch_target or args.target_report:
         parser.error("Target options require --verify-target")
     offline = args.offline or args.check
     rows, blobs = load_sources(args.source_dir, offline)
@@ -299,9 +385,15 @@ def main(argv=None):
     # canonical inputs before its build can be emitted in the Lua index.
     compatible_blobs = {version: load_sources(args.source_dir, offline, version)[1]
                         for version in COMPATIBLE_VERSIONS}
+    previous_rows, previous_sources = load_sources(args.source_dir, offline, PREVIOUS_VERSION)
+    previous_blobs = {PREVIOUS_VERSION: previous_sources}
+    for version in PREVIOUS_ALIASES:
+        previous_blobs[version] = load_sources(args.source_dir, offline, version)[1]
+    previous_recipes, previous_parents, _ = build_index(previous_rows)
     recipes, parents, details = build_index(rows)
-    lua = render_lua(recipes, parents)
-    metadata = manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua)
+    lua = render_lua(recipes, parents, previous_recipes, previous_parents)
+    metadata = manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua,
+                        previous_blobs, (previous_recipes, previous_parents))
     encoded = (json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     metadata_path = args.source_dir / "manifest.json"
     if args.check:
@@ -310,7 +402,7 @@ def main(argv=None):
                 raise ValueError(f"Generated output differs: {path}")
     else:
         args.source_dir.mkdir(parents=True, exist_ok=True)
-        for version, sources in {VERSION: blobs, **compatible_blobs}.items():
+        for version, sources in {VERSION: blobs, **compatible_blobs, **previous_blobs}.items():
             for table, data in sources.items():
                 (args.source_dir / f"{table}-{version}.csv").write_bytes(data)
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -320,18 +412,22 @@ def main(argv=None):
           f"{metadata['unique_spell_ids']} unique spells, {len(parents)} parent relations; "
           + ("verified" if args.check else "generated"))
     if args.verify_target:
+        baseline = previous_sources if args.verify_target in previous_blobs else blobs
         target = verify_target(args.verify_target, args.interface, args.target_source_dir or args.source_dir,
-                               blobs, args.fetch_target)
+                               baseline, args.fetch_target)
         if args.target_report:
             args.target_report.write_text(json.dumps(target, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(f"Target {target['version']}, interface {target['interface']}: "
+        print(f"Target {target['version']} vs {target['index_version']} ({target['comparison']}): "
               f"{len(target['sources']) - len(target['changed_sources'])}/{len(target['sources'])} identical exports")
         if target["changed_sources"]:
             raise ValueError("Changed exports require a newly pinned index: " + ", ".join(target["changed_sources"]))
+        if args.interface is None:
+            return 0
         if args.interface != INTERFACE:
             raise ValueError(f"Interface {args.interface} has not been validated for this index ({INTERFACE})")
         if not target["index_accepts_build"]:
-            raise ValueError("Identical sources: add and verify the target alias before release")
+            raise ValueError("Identical sources: the target alias requires independent client interface evidence before release")
+        print(f"Client gate accepts build {args.verify_target} with supplied interface {args.interface}")
     return 0
 
 
