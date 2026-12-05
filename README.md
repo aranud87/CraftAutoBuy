@@ -3,7 +3,7 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.5.3**. On Forever 1.60.1 builds **71139** and **71309**, CAB can
+Version **1.6.0-alpha**. On Forever 1.60.1 builds **71139** and **71309**, CAB can
 find learned recipes with profession windows closed. When you update, CAB
 keeps your character's catalogue and refreshes any provisional profession records.
 
@@ -14,6 +14,18 @@ same row after crafting. A longer search, gamepad mode, or the first craft after
 opening a recipe from a link can still bring the list back to the top.
 CraftAutoBuy groups count updates for filtered recipes. Brief pauses can still
 occur during crafting, including when the search field is empty.
+
+**New in 1.6.0-alpha:** the **Filter** menu of the native recipe list starts
+with **Recipes: All / Learned / Unlearned**. **Learned**, the default, leaves
+Blizzard's list unchanged. **Unlearned** covers the list with the recipes of the
+open profession that you have not learned yet, as the game lists them for your
+character. **All** keeps your learned recipes on top and adds a collapsible
+**Unlearned** section below them. Hover over an unlearned recipe to see where to
+learn it and its reagents; Shift-click links it in chat. Unlearned recipes
+cannot be selected or crafted. The choice is saved per character. **All**
+changes the list layout, so switching to or from it waits until combat ends.
+The filter is off in gamepad mode and for linked, guild or NPC professions.
+The reset button of the Filter menu returns to **Learned**.
 
 On a newer Forever **1.60.1** build with the same interface, CAB can show a
 provisional catalogue while your profession windows are closed. It displays the
@@ -61,7 +73,7 @@ for CAB to read the slot again.
 |---|---|
 | `/cab config` | Opens the settings, just like `/cab`. |
 | `/cab scan` | Rereads the recipes in your open profession window. |
-| `/cab debug` | Prints the addon and game versions, selected recipe and catalogue counts. |
+| `/cab debug` | Prints the addon and game versions, selected recipe, catalogue counts and the unlearned recipes the game lists for the open profession. |
 | `/cab vendor <itemID>` | Toggles whether CAB treats that item as a vendor supply for this character. Enter the item's positive whole-number ID; any other number changes nothing. |
 
 [Documentation (French)](CraftAutoBuy/README.md) ·
@@ -73,7 +85,7 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. Version **1.5.3**. Sur les builds
+dans **World of Warcraft: Forever**. Version **1.6.0-alpha**. Sur les builds
 **71139** et **71309** de Forever 1.60.1, CAB retrouve les recettes apprises
 même quand les métiers sont fermés. La mise à jour conserve le catalogue du
 personnage et actualise les métiers dont la lecture était encore provisoire.
@@ -86,6 +98,20 @@ en mode manette, ou à la première fabrication qui suit l’ouverture d’une
 recette par un lien, elle peut encore revenir en haut.
 CraftAutoBuy regroupe les mises à jour des compteurs de la liste filtrée.
 De brèves saccades peuvent encore survenir pendant la fabrication, même avec la recherche vide.
+
+**Nouveauté de la 1.6.0-alpha :** le menu **Filtre** de la liste native des
+recettes commence par **Recettes : Toutes / Apprises / Non apprises**.
+**Apprises**, le choix par défaut, laisse la liste de Blizzard inchangée.
+**Non apprises** recouvre la liste avec les recettes du métier ouvert que vous
+n’avez pas encore apprises, telles que le jeu les indique pour votre personnage.
+**Toutes** garde vos recettes apprises en haut et ajoute en dessous une section
+**Non apprises** repliable. Survolez une recette non apprise pour voir où
+l’apprendre et ses composants ; Maj-clic la lie dans la discussion. Une recette
+non apprise ne peut être ni sélectionnée ni fabriquée. Le choix est mémorisé
+par personnage. **Toutes** modifie la disposition de la liste : passer à ce mode
+ou le quitter attend la fin du combat. Le filtre est désactivé en mode manette
+et pour les métiers liés, de guilde ou de PNJ. Le bouton de réinitialisation
+du menu Filtre revient à **Apprises**.
 
 Sur un nouveau build de Forever **1.60.1** qui conserve la même interface,
 CAB peut afficher un catalogue provisoire quand vos métiers sont fermés.
@@ -129,7 +155,7 @@ emplacement. Un sac vide suffit pour que CAB puisse relire cet emplacement.
 |---|---|
 | `/cab config` | Ouvre les réglages, comme `/cab`. |
 | `/cab scan` | Relit les recettes de votre métier ouvert. |
-| `/cab debug` | Affiche les versions de l’addon et du jeu, la recette sélectionnée et les compteurs du catalogue. |
+| `/cab debug` | Affiche les versions de l’addon et du jeu, la recette sélectionnée, les compteurs du catalogue et les recettes non apprises que le jeu indique pour le métier ouvert. |
 | `/cab vendor <ID>` | Active ou désactive le classement de l’objet comme fourniture de marchand pour ce personnage. Remplacez `<ID>` par le numéro entier positif de l’objet ; un autre nombre ne change rien. |
 
 GitHub reste consacré au code source, aux signalements et aux changelogs.

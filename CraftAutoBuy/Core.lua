@@ -1509,6 +1509,7 @@ function ns.OnEvent(event, ...)
                 if validVendorItemID(id) and type(enabled) == "boolean" then ns.vendorItems[id] = enabled
                 else CraftAutoBuyDB.vendorItems[id] = nil end
             end
+            if ns.NativeRecipeFilter then ns.NativeRecipeFilter.LoadSettings() end
             if ns.Catalogue then ns.Catalogue.Load() end
             if ns.Stock then ns.Stock.Init() end
             if ns.BankTransferAPI then ns.BankTransferAPI.Init() end
@@ -1518,6 +1519,7 @@ function ns.OnEvent(event, ...)
         elseif not initialized then return end
         if ns.NativeCraft then ns.NativeCraft.Install() end
         if ns.NativeUI then ns.NativeUI.Install() end
+        if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Install() end
         if ns.UI and ns.UI.Install then ns.UI.Install() end
         if ns.StockUI then ns.StockUI.Install() end
         if ... ~= addonName then
@@ -1557,6 +1559,7 @@ function ns.OnEvent(event, ...)
         rescanAt = now() + 0.2
         if ns.NativeUI then ns.NativeUI.Install() end
         if ns.NativeCraft then ns.NativeCraft.Install() end
+        if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Install() end
         if ns.UI and ns.UI.Install then ns.UI.Install() end
         if ns.StockUI then ns.StockUI.Install() end
     elseif event == "TRADE_SKILL_CLOSE" then
@@ -1794,6 +1797,10 @@ SlashCmdList.CRAFTAUTOBUY = function(message)
         end
         -- A partial read succeeds without an error: keep its reason visible.
         if ns.scanError then ns.Print(ns.scanError) elseif partialScan then ns.Print(L.LOADING_REAGENTS) end
+        -- What the client lists as unlearned for the open profession, in any mode.
+        if ns.NativeRecipeFilter then
+            for _, line in ipairs(ns.NativeRecipeFilter.DebugLines()) do ns.Print(line) end
+        end
     elseif command == "vendor" and tonumber(arg) then
         local id = tonumber(arg)
         if validVendorItemID(id) then

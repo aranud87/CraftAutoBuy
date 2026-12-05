@@ -1,6 +1,6 @@
 # CraftAutoBuy
 
-**Version 1.5.3 pour WoW Forever.** Sur les builds **71139** et **71309** de
+**Version 1.6.0-alpha pour WoW Forever.** Sur les builds **71139** et **71309** de
 Forever 1.60.1, CAB retrouve les recettes apprises même quand les métiers sont
 fermés. À la mise à jour, CAB conserve le catalogue du personnage et actualise
 les métiers dont la lecture était encore provisoire.
@@ -122,6 +122,45 @@ directe depuis la banque. Les fournitures PNJ et les intermédiaires connus
 restent pris en compte dans les deux positions de ce filtre. Même avec Banque
 décoché, racheter des fournitures déjà connues en banque demande de confirmer
 le devis pour le projet en cours.
+
+## Recettes non apprises dans la fenêtre du métier
+
+Le menu **Filtre** de la liste native des recettes commence par
+**Recettes : Toutes / Apprises / Non apprises**. Le choix est mémorisé pour
+ton personnage et vaut pour tous ses métiers.
+
+- **Apprises** (par défaut) : la liste de Blizzard reste telle quelle.
+- **Non apprises** : un panneau CAB recouvre la liste avec les recettes du
+  métier ouvert que tu n’as pas encore apprises. La recherche et le bouton
+  **Filtre** restent utilisables au-dessus. Le **✕** de l’en-tête revient aux
+  recettes apprises.
+- **Toutes** : la liste native garde tes recettes apprises en haut ; une section
+  **Non apprises** repliable s’affiche en dessous. Clique sur son en-tête pour
+  la replier ou la déplier.
+
+Les recettes non apprises viennent de la liste que le jeu fournit pour ton
+personnage : CAB n’ajoute pas de recettes d’une autre faction ou d’une autre
+classe tirées de son index. Elles sont rangées par catégorie, dans le même ordre
+que la liste native, et suivent la recherche (nom ou niveau d’objet, par
+exemple `~25`) ainsi que le filtre **Gain de compétence**. Avec le filtre des
+recettes fabricables, la section est vide puisqu’une recette non apprise ne peut
+pas être fabriquée ; les filtres d’emplacement ne s’y appliquent pas.
+
+Survole une recette non apprise pour voir où l’apprendre (quand le jeu
+l’indique) et ses composants. **Maj-clic** la lie dans la discussion. Un clic
+simple ne fait rien : une recette non apprise ne peut être ni sélectionnée
+ni fabriquée, et la fiche du métier garde la dernière recette apprise choisie.
+
+**Toutes** réduit la hauteur de la liste native. Ce changement de disposition
+n’a jamais lieu en combat : passer à **Toutes**, le quitter ou replier la
+section attend la fin du combat. Le filtre est désactivé en mode manette et
+pour les métiers liés, de guilde ou de PNJ ; la liste reprend alors sa taille
+d’origine. Le bouton de réinitialisation du menu **Filtre** revient aussi à
+**Apprises**. Si un autre addon déplace la liste des recettes, **Toutes**
+devient indisponible.
+
+`/cab debug` indique ce que le jeu liste pour le métier ouvert : recettes
+apprises, non apprises, exclues, et l’état de la disposition.
 
 ## Transferts dans la banque personnelle
 
@@ -496,7 +535,7 @@ sont restituées.
 |---|---|
 | `/cab config` | Ouvre les réglages, comme `/cab` ou `/cab options`. |
 | `/cab scan` | Relit les recettes du métier que tu as ouvert. |
-| `/cab debug` | Affiche dans la discussion les versions de l’addon et du jeu, le métier, la recette sélectionnée et les compteurs du catalogue. |
+| `/cab debug` | Affiche dans la discussion les versions de l’addon et du jeu, le métier, la recette sélectionnée, les compteurs du catalogue et les recettes non apprises que le jeu liste pour le métier ouvert. |
 | `/cab vendor <ID>` | Active ou désactive le classement de l’objet comme fourniture de marchand pour ton personnage. Remplace `<ID>` par le numéro entier positif de l’objet. CAB indique le nouveau classement dans la discussion. Un autre nombre (décimal, nul, négatif ou trop grand) ne change rien et n’affiche rien. |
 
 ## Licence

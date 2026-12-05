@@ -496,6 +496,224 @@ function API.ScanRecipes(required)
     return recipes, nil, complete, unreadable
 end
 
+-- Unlearned recipes come only from the live list of the open profession, so
+-- the client's own race, class and faction rules apply. The generated recipe
+-- index has none of these rules and is never displayed.
+local EXTERNAL_SOURCES = {"IsTradeSkillLinked", "IsTradeSkillGuild", "IsTradeSkillGuildMember",
+    "IsNPCCrafting", "IsRuneforging"}
+
+-- "own": the player's own profession is ready. "loading": it is changing or
+-- not ready yet. "external": a linked, guild, NPC or runeforging source.
+-- "closed": no profession window.
+function API.ProfessionSourceState()
+    if type(C_TradeSkillUI) ~= "table" then return "closed" end
+    if ns.IsProfessionClosed and ns.IsProfessionClosed() then return "closed" end
+    for _, name in ipairs(EXTERNAL_SOURCES) do
+        if C_TradeSkillUI[name] then
+            local ok, external = call(C_TradeSkillUI[name])
+            if not ok or (issecretvalue and issecretvalue(external)) or external then return "external" end
+        end
+    end
+    if C_TradeSkillUI.IsDataSourceChanging then
+        local ok, changing = call(C_TradeSkillUI.IsDataSourceChanging)
+        if not ok or (issecretvalue and issecretvalue(changing)) or changing then return "loading" end
+    end
+    if C_TradeSkillUI.IsTradeSkillReady then
+        local ok, ready = call(C_TradeSkillUI.IsTradeSkillReady)
+        if not ok or (issecretvalue and issecretvalue(ready)) or not ready then return "loading" end
+    end
+    if not API.GetProfessionKey() then return "loading" end
+    return "own"
+end
+
+-- Bumped by the client each time the data source changes. Nil when unreadable.
+function API.ProfessionSourceCounter()
+    if not C_TradeSkillUI then return nil end
+    local ok, info = call(C_TradeSkillUI.GetChildProfessionInfo)
+    if ok and type(info) == "table" and not (issecretvalue and issecretvalue(info))
+        and nonnegativeInteger(info.sourceCounter) then
+        return info.sourceCounter
+    end
+end
+
+local function readRecipeInfo(recipeID)
+    local ok, info = call(C_TradeSkillUI.GetRecipeInfo, recipeID)
+    if not ok or type(info) ~= "table" or (issecretvalue and issecretvalue(info))
+        or not ordinaryBoolean(info.learned)
+        or (info.recipeID ~= nil and info.recipeID ~= recipeID) then return nil end
+    return info
+end
+
+-- An optional flag is a boolean or absent. Anything else is an incomplete read.
+local function optionalFlag(value)
+    if value == nil then return true, false end
+    if ordinaryBoolean(value) then return true, value end
+    return false
+end
+
+local function unlearnedCategory(categoryID, cache)
+    if not positiveInteger(categoryID) then return nil end
+    local category = cache[categoryID]
+    if category == nil then
+        local ok, value = call(C_TradeSkillUI.GetCategoryInfo, categoryID)
+        if ok and type(value) == "table" and not (issecretvalue and issecretvalue(value))
+            and readableName(value.name) then
+            local parent = value.parentCategoryID
+            category = {id = categoryID, name = value.name,
+                uiOrder = ordinaryNumber(value.uiOrder) and value.uiOrder or 0,
+                parentID = positiveInteger(parent) and parent ~= categoryID and parent or nil}
+        else
+            category = false
+        end
+        cache[categoryID] = category
+    end
+    return category or nil
+end
+
+local function recordName(recipeID, info, pendingNames)
+    if readableName(info.name) then return info.name end
+    local ok, name = call(C_Spell and C_Spell.GetSpellName, recipeID)
+    if ok and readableName(name) then return name end
+    call(C_Spell and C_Spell.RequestLoadSpellData, recipeID)
+    pendingNames[recipeID] = true
+    return L.RECIPE_FALLBACK:format(recipeID)
+end
+
+-- Reads every unlearned recipe of the child skill line the page shows.
+-- Returns a result table, or nil and a reason. A result whose complete field
+-- is false missed some records and should be read again shortly.
+function API.ReadUnlearnedRecipes(childKey)
+    if not positiveInteger(childKey) or API.ProfessionSourceState() ~= "own"
+        or API.GetProfessionKey() ~= childKey then
+        return nil, L.PROFESSION_CHANGED
+    end
+    local counter = API.ProfessionSourceCounter()
+    local ok, ids = call(C_TradeSkillUI.GetAllRecipeIDs)
+    local count = ok and arraySize(ids)
+    if not count or count == 0 then return nil, L.RECIPES_LOADING end
+    local excluded = {otherLine = 0, firstRankLearned = 0, knownBySpellbook = 0, dummy = 0, recraft = 0, gathering = 0}
+    local result = {key = childKey, sourceCounter = counter, total = count, learned = 0, unlearned = 0,
+        complete = true, excluded = excluded, records = {}, byID = {}, categories = {}, pendingNames = {}}
+    local processed, categoryCache = {}, {}
+    local checkLine = type(C_TradeSkillUI.IsRecipeInSkillLine) == "function"
+    for index = 1, count do
+        local recipeID = ids[index]
+        local info = positiveInteger(recipeID) and readRecipeInfo(recipeID)
+        if not info then
+            result.complete = false
+        elseif info.learned then
+            result.learned = result.learned + 1
+        else
+            local belongs = true
+            if checkLine then
+                local lineOK, value = call(C_TradeSkillUI.IsRecipeInSkillLine, recipeID, childKey)
+                if lineOK and ordinaryBoolean(value) then belongs = value else belongs = nil end
+            end
+            if belongs == nil then
+                result.complete = false
+            elseif not belongs then
+                excluded.otherLine = excluded.otherLine + 1
+            else
+                -- A rank chain is listed by its first rank, as the native
+                -- list does. Bounded and cycle-safe, unlike GetFirstRecipe.
+                local head, headInfo, seen, broken = recipeID, info, {[recipeID] = true}, false
+                local previous = info.previousRecipeID
+                for _ = 1, 16 do
+                    if previous == nil or not positiveInteger(previous) or seen[previous] then break end
+                    local previousInfo = readRecipeInfo(previous)
+                    if not previousInfo then broken = true; break end
+                    seen[previous] = true
+                    head, headInfo, previous = previous, previousInfo, previousInfo.previousRecipeID
+                end
+                local dummyOK, dummy = optionalFlag(headInfo.isDummyRecipe)
+                local recraftOK, recraft = optionalFlag(headInfo.isRecraft)
+                local gatheringOK, gathering = optionalFlag(headInfo.isGatheringRecipe)
+                if broken or not (dummyOK and recraftOK and gatheringOK) then
+                    result.complete = false
+                elseif headInfo.learned then
+                    excluded.firstRankLearned = excluded.firstRankLearned + 1
+                elseif not processed[head] then
+                    processed[head] = true
+                    if dummy then excluded.dummy = excluded.dummy + 1
+                    elseif recraft then excluded.recraft = excluded.recraft + 1
+                    elseif gathering then excluded.gathering = excluded.gathering + 1
+                    elseif API.IsRecipeSpellKnown(head) == true then
+                        -- A stale learned flag right after learning a recipe.
+                        excluded.knownBySpellbook = excluded.knownBySpellbook + 1
+                    else
+                        local name = recordName(head, headInfo, result.pendingNames)
+                        local category = unlearnedCategory(headInfo.categoryID, categoryCache)
+                        local _, disabled = optionalFlag(headInfo.disabled)
+                        local record = {
+                            recipeID = head, name = name, searchKey = ns.Locale.SearchText(name),
+                            icon = (ordinaryNumber(headInfo.icon) or readableName(headInfo.icon)) and headInfo.icon or nil,
+                            categoryID = category and category.id or 0,
+                            difficulty = nonnegativeInteger(headInfo.difficulty) and headInfo.difficulty or 0,
+                            maxTrivialLevel = ordinaryNumber(headInfo.maxTrivialLevel) and headInfo.maxTrivialLevel or 0,
+                            itemLevel = ordinaryNumber(headInfo.itemLevel) and headInfo.itemLevel or 0,
+                            relativeDifficulty = nonnegativeInteger(headInfo.relativeDifficulty)
+                                and headInfo.relativeDifficulty <= 3 and headInfo.relativeDifficulty or nil,
+                            canSkillUp = ordinaryBoolean(headInfo.canSkillUp) and headInfo.canSkillUp or nil,
+                            disabled = disabled == true,
+                            disabledReason = readableName(headInfo.disabledReason) and headInfo.disabledReason or nil,
+                            sourceType = nonnegativeInteger(headInfo.sourceType) and headInfo.sourceType or nil,
+                        }
+                        result.records[#result.records + 1] = record
+                        result.byID[head] = record
+                        -- Keep the whole parent chain so the list can nest
+                        -- categories as the native list does.
+                        local guard = 0
+                        while category and not result.categories[category.id] and guard < 16 do
+                            result.categories[category.id] = category
+                            category, guard = unlearnedCategory(category.parentID, categoryCache), guard + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    result.unlearned = #result.records
+    if API.GetProfessionKey() ~= childKey or API.ProfessionSourceState() ~= "own"
+        or API.ProfessionSourceCounter() ~= counter then
+        return nil, L.PROFESSION_CHANGED
+    end
+    return result
+end
+
+-- Tooltip details, read on hover only.
+function API.ReadUnlearnedRecipeDetails(recipeID)
+    local details = {reagents = {}}
+    if not positiveInteger(recipeID) or not C_TradeSkillUI then return details end
+    local ok, text = call(C_TradeSkillUI.GetRecipeSourceText, recipeID)
+    if ok and readableName(text) then details.sourceText = text end
+    local schematicOK, schematic = call(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
+    if schematicOK and type(schematic) == "table" and not (issecretvalue and issecretvalue(schematic)) then
+        if positiveInteger(schematic.outputItemID) then details.outputItemID = schematic.outputItemID end
+        -- Only required reagents with a single item are listed. This is a
+        -- display aid: nothing is planned or bought from it.
+        local slots = schematic.reagentSlotSchematics
+        local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
+        local byItem, order = {}, {}
+        for index = 1, arraySize(slots) or 0 do
+            local slot = slots[index]
+            local reagent = type(slot) == "table" and not (issecretvalue and issecretvalue(slot))
+                and not (issecretvalue and (issecretvalue(slot.required) or issecretvalue(slot.reagentType)))
+                and (slot.required == true or slot.reagentType == basicType)
+                and type(slot.reagents) == "table"
+                and not (issecretvalue and issecretvalue(slot.reagents)) and slot.reagents[1]
+            if type(reagent) == "table" and not (issecretvalue and issecretvalue(reagent))
+                and positiveInteger(reagent.itemID) and positiveInteger(slot.quantityRequired) then
+                if not byItem[reagent.itemID] then order[#order + 1] = reagent.itemID end
+                byItem[reagent.itemID] = (byItem[reagent.itemID] or 0) + slot.quantityRequired
+            end
+        end
+        for _, itemID in ipairs(order) do
+            details.reagents[#details.reagents + 1] = {itemID = itemID, quantity = byItem[itemID]}
+        end
+    end
+    return details
+end
+
 -- A passive catalogue read never changes the active profession, selects a
 -- recipe or calls a crafting API. Explicit profession/recipe identifiers are
 -- used instead of the active-source GetAllRecipeIDs/IsRecipeInSkillLine pair.

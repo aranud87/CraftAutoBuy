@@ -76,6 +76,7 @@ local function restoreInput()
         if restoreStock then restoreStock(); restoreStock = nil end
         if ns.NativeCraft then ns.NativeCraft.Refresh() end
         if ns.NativeUI then ns.NativeUI.Refresh() end
+        if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Refresh() end
         -- Gamepad focus stays with Blizzard's own secure transition code:
         -- SmartNavigation refuses a selection placed from addon code and shows
         -- "Interface action failed because of an AddOn".
