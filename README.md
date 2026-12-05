@@ -16,16 +16,14 @@ CraftAutoBuy groups count updates for filtered recipes. Brief pauses can still
 occur during crafting, including when the search field is empty.
 
 **New in 1.6.0-alpha:** the **Filter** menu of the native recipe list starts
-with **Recipes: All / Learned / Unlearned**. **Learned**, the default, leaves
+with **Recipes: Learned / Unlearned**. **Learned**, the default, leaves
 Blizzard's list unchanged. **Unlearned** covers the list with the recipes of the
 open profession that you have not learned yet, as the game lists them for your
-character. **All** keeps your learned recipes on top and adds a collapsible
-**Unlearned** section below them. Hover over an unlearned recipe to see where to
-learn it and its reagents; Shift-click links it in chat. Unlearned recipes
-cannot be selected or crafted. The choice is saved per character. **All**
-changes the list layout, so switching to or from it waits until combat ends.
-The filter is off in gamepad mode and for linked, guild or NPC professions.
-The reset button of the Filter menu returns to **Learned**.
+character. Hover over an unlearned recipe to see its reagents; Shift-click
+links it in chat. Unlearned recipes cannot be selected or crafted. The choice
+is saved per character. The filter is off in gamepad mode and for linked,
+guild or NPC professions. The reset button of the Filter menu returns to
+**Learned**.
 
 On a newer Forever **1.60.1** build with the same interface, CAB can show a
 provisional catalogue while your profession windows are closed. It displays the
@@ -100,16 +98,13 @@ CraftAutoBuy regroupe les mises à jour des compteurs de la liste filtrée.
 De brèves saccades peuvent encore survenir pendant la fabrication, même avec la recherche vide.
 
 **Nouveauté de la 1.6.0-alpha :** le menu **Filtre** de la liste native des
-recettes commence par **Recettes : Toutes / Apprises / Non apprises**.
-**Apprises**, le choix par défaut, laisse la liste de Blizzard inchangée.
-**Non apprises** recouvre la liste avec les recettes du métier ouvert que vous
-n’avez pas encore apprises, telles que le jeu les indique pour votre personnage.
-**Toutes** garde vos recettes apprises en haut et ajoute en dessous une section
-**Non apprises** repliable. Survolez une recette non apprise pour voir où
-l’apprendre et ses composants ; Maj-clic la lie dans la discussion. Une recette
-non apprise ne peut être ni sélectionnée ni fabriquée. Le choix est mémorisé
-par personnage. **Toutes** modifie la disposition de la liste : passer à ce mode
-ou le quitter attend la fin du combat. Le filtre est désactivé en mode manette
+recettes commence par **Recettes : Apprises / Non apprises**. **Apprises**, le
+choix par défaut, laisse la liste de Blizzard inchangée. **Non apprises**
+recouvre la liste avec les recettes du métier ouvert que vous n’avez pas encore
+apprises, telles que le jeu les indique pour votre personnage. Survolez une
+recette non apprise pour voir ses composants ; Maj-clic la lie dans la
+discussion. Une recette non apprise ne peut être ni sélectionnée ni fabriquée.
+Le choix est mémorisé par personnage. Le filtre est désactivé en mode manette
 et pour les métiers liés, de guilde ou de PNJ. Le bouton de réinitialisation
 du menu Filtre revient à **Apprises**.
 

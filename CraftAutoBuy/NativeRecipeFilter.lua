@@ -5,23 +5,18 @@ ns.NativeRecipeFilter = Filter
 
 -- Shows the recipes of the open profession that the character has not learned
 -- yet, inside Blizzard's own recipes page. The choice lives in the native
--- Filter menu: All / Learned / Unlearned, Learned by default.
+-- Filter menu: Learned / Unlearned, Learned by default.
 --
 -- Camelot removed the native learned/unlearned filters and resets the
 -- unlearned flag after every list generation (Blizzard_ProfessionsTemplates/
--- Camelot/Blizzard_Professions.lua:1-25). CAB never calls a filter setter,
--- never writes to Blizzard's list, selection or schematic, and draws the
--- unlearned recipes in frames it owns:
--- - Unlearned: an opaque panel covers the native rows. Nothing native changes.
--- - All: a section below a shorter native list. Its single native write is the
---   BOTTOMLEFT anchor of RecipeList, made out of combat, as the last statement
---   of a deferred flush, then followed by a settle window (see applyGeometry).
+-- Camelot/Blizzard_Professions.lua:1-25). CAB never calls a filter setter and
+-- never writes to Blizzard's list, selection or schematic. In Unlearned mode,
+-- an opaque CAB panel covers the native rows and lists the unlearned recipes;
+-- nothing native changes.
 
-local MODES = {all = true, learned = true, unlearned = true}
-local MODE_ORDER = {"all", "learned", "unlearned"}
+local MODES = {learned = true, unlearned = true}
+local MODE_ORDER = {"learned", "unlearned"}
 local DEFAULT_MODE = "learned"
-local SECTION_EXPANDED, SECTION_COLLAPSED, SECTION_GAP = 200, 30, 2
-local SETTLE_TIMEOUT = .5
 local RETRY_DELAYS = {.2, .5, 1, 1, 1, 1, 1, 1}
 local CATEGORY_TEMPLATE = "ProfessionsRecipeListCategoryTemplate"
 local BACKGROUND_ATLAS = "Professions-background-summarylist"
@@ -29,27 +24,19 @@ local MAX_TOOLTIP_REAGENTS = 8
 local DEBUG_SAMPLE = 5
 
 local page, list
-local overlay, overlayArt, section, content, header, closeButton, box, scrollBar, emptyText, noteText
+local overlay, overlayArt, content, header, closeButton, box, scrollBar, emptyText, noteText
 local eventFrame, driver
 local installed, hooksInstalled, failed, reported
 local scheduled, flushPending
-local settling, settleToken, settleStarted
 local cache, cacheKey, attempts, retryAt = nil, nil, 0, nil
 local recheckSpells
 local learnedEpoch, sourceEpoch = 0, 0
 local details = {}
 local sessionCollapsed = {}
 local rendered = {}
-local layout = {applied = 0}
-local pendingMode
 local lastBlocked
 local status = {}
-local tooltipRow, refreshTooltip, unsupportedNoticed
-
-local function inCombat()
-    if ns.InCombat and ns.InCombat() then return true end
-    return InCombatLockdown and InCombatLockdown() and true or false
-end
+local tooltipRow, refreshTooltip
 
 local function gamepad()
     return ns.Sidebar and ns.Sidebar.IsGamepadMode and ns.Sidebar.IsGamepadMode() or false
@@ -72,8 +59,9 @@ end
 function Filter.LoadSettings()
     local saved = settings()
     if not saved then return end
+    -- 1.6.0-alpha builds also offered "all"; any unknown mode falls back to Learned.
     if type(saved.mode) ~= "string" or not MODES[saved.mode] then saved.mode = DEFAULT_MODE end
-    if type(saved.sectionCollapsed) ~= "boolean" then saved.sectionCollapsed = false end
+    saved.sectionCollapsed = nil
     if type(saved.tipShown) ~= "boolean" then saved.tipShown = false end
 end
 
@@ -81,10 +69,6 @@ function Filter.GetMode()
     local saved = settings()
     local mode = saved and saved.mode
     return type(mode) == "string" and MODES[mode] and mode or DEFAULT_MODE
-end
-
-function Filter.IsSettling()
-    return settling == true
 end
 
 -- True while the unlearned panel covers the native rows.
@@ -105,31 +89,25 @@ end
 
 ---------------------------------------------------------------------------
 -- Scheduling: every trigger only marks state and asks for one flush on the
--- next frame. Hooks, events, menu responders and clicks never touch native
--- geometry themselves.
+-- next frame. Hooks, events, menu responders and clicks never draw directly.
 ---------------------------------------------------------------------------
 
 local flush
 
 local function onUpdate()
-    local time = now()
-    if settling and time - (settleStarted or time) >= SETTLE_TIMEOUT then
-        settling, settleToken = false, nil
-        flushPending = true
-    end
-    if retryAt and time >= retryAt then
+    if retryAt and now() >= retryAt then
         retryAt = nil
         flushPending = true
     end
-    if flushPending and not settling then
+    if flushPending then
         flushPending = nil
         flush()
     end
-    if not (flushPending or settling or retryAt) and eventFrame then eventFrame:SetScript("OnUpdate", nil) end
+    if not (flushPending or retryAt) and eventFrame then eventFrame:SetScript("OnUpdate", nil) end
 end
 
 local function wakeDriver()
-    if eventFrame and (flushPending or settling or retryAt) then eventFrame:SetScript("OnUpdate", onUpdate) end
+    if eventFrame and (flushPending or retryAt) then eventFrame:SetScript("OnUpdate", onUpdate) end
 end
 
 local function schedule()
@@ -144,98 +122,6 @@ end
 
 function Filter.Refresh()
     schedule()
-end
-
-local function endSettle(token)
-    if settleToken ~= token then return end
-    settling, settleToken = false, nil
-    schedule()
-end
-
--- ScrollBox measurement APIs can dispatch OnSizeChanged synchronously
--- (Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua:119-128, 155-158). That
--- handler re-initializes the native rows; inside CAB's execution their click
--- closures would be rebuilt tainted. After an anchor change, CAB therefore
--- measures nothing native until the engine has laid the page out itself.
-local function beginSettle()
-    local token = {}
-    settling, settleToken, settleStarted = true, token, now()
-    wakeDriver()
-    if C_Timer and type(C_Timer.After) == "function" then
-        pcall(C_Timer.After, 0, function()
-            if settleToken ~= token then return end
-            if not pcall(C_Timer.After, 0, function() endSettle(token) end) then endSettle(token) end
-        end)
-    end
-end
-
----------------------------------------------------------------------------
--- Native geometry (All mode only)
----------------------------------------------------------------------------
-
-local function bottomLeftAnchor()
-    for index = 1, list:GetNumPoints() do
-        local point, relative, relativePoint, x, y = list:GetPoint(index)
-        if point == "BOTTOMLEFT" then return relative, relativePoint, x, y end
-    end
-end
-
-local function markUnsupported()
-    layout.unsupported = true
-    if not unsupportedNoticed then
-        unsupportedNoticed = true
-        if ns.Print then ns.Print(L.NATIVE_RECIPES_LAYOUT_UNSUPPORTED) end
-    end
-end
-
--- GetNumPoints and GetPoint read anchor definitions and resolve no rectangle.
-local function readAnchor()
-    local relative, relativePoint, x, y = bottomLeftAnchor()
-    if type(relative) ~= "table" or type(relativePoint) ~= "string"
-        or type(x) ~= "number" or type(y) ~= "number" or secret(x) or secret(y) then
-        return nil
-    end
-    return relative, relativePoint, x, y
-end
-
--- True when the list is no longer where CAB's last change put it.
-local function anchorMoved()
-    local saved = layout.saved
-    local relative, relativePoint, x, y = readAnchor()
-    return not relative or relative ~= saved.relative or relativePoint ~= saved.relativePoint
-        or math.abs(x - saved.x) > .5 or math.abs(y - (saved.y + layout.applied)) > .5
-end
-
-local function applyGeometry(height)
-    local relative, relativePoint, x, y = readAnchor()
-    if not relative then
-        markUnsupported()
-        return
-    end
-    local saved = layout.saved
-    if not saved then
-        if layout.applied ~= 0 then markUnsupported(); return end
-        saved = {relative = relative, relativePoint = relativePoint, x = x, y = y}
-        layout.saved = saved
-    elseif anchorMoved() then
-        -- Another add-on moved the list since CAB's last change. Leave it alone.
-        markUnsupported()
-        return
-    end
-    list:SetPoint("BOTTOMLEFT", saved.relative, saved.relativePoint, saved.x, saved.y + height)
-    layout.applied = height
-    beginSettle()
-end
-
-local function desiredHeight(mode, source)
-    -- Once another add-on owns the anchor, CAB never writes it again.
-    if layout.unsupported then return layout.applied end
-    if failed or gamepad() or source == "external" or mode ~= "all" then return 0 end
-    -- Keep the layout while a profession loads or the window is closed, so
-    -- switching profession tabs does not move the list back and forth.
-    if source ~= "own" then return layout.applied end
-    local saved = settings()
-    return saved and saved.sectionCollapsed and SECTION_COLLAPSED or SECTION_EXPANDED
 end
 
 ---------------------------------------------------------------------------
@@ -623,14 +509,6 @@ local function createCloseButton(parent)
     return button
 end
 
-local function onHeaderClick()
-    if not section or content:GetParent() ~= section then return end
-    local saved = settings()
-    if not saved or inCombat() then return end
-    saved.sectionCollapsed = not saved.sectionCollapsed
-    schedule()
-end
-
 local function build()
     categoryTemplate = hasTemplate(CATEGORY_TEMPLATE) and CATEGORY_TEMPLATE or nil
 
@@ -649,16 +527,6 @@ local function build()
     local art = overlayArt:CreateTexture(nil, "BACKGROUND")
     if not pcall(art.SetAtlas, art, BACKGROUND_ATLAS) then art:SetColorTexture(.05, .05, .05, 1) end
     art:SetAllPoints(overlayArt)
-
-    section = CreateFrame("Frame", "CraftAutoBuyUnlearnedSection", list)
-    section:Hide()
-    section:SetPoint("TOPLEFT", list, "BOTTOMLEFT", 0, -SECTION_GAP)
-    section:SetPoint("TOPRIGHT", list, "BOTTOMRIGHT", 0, -SECTION_GAP)
-    section:SetHeight(SECTION_EXPANDED - SECTION_GAP)
-    section:EnableMouse(true)
-    local sectionArt = section:CreateTexture(nil, "BACKGROUND")
-    if not pcall(sectionArt.SetAtlas, sectionArt, BACKGROUND_ATLAS) then sectionArt:SetColorTexture(.05, .05, .05, 1) end
-    sectionArt:SetAllPoints(section)
 
     content = CreateFrame("Frame", "CraftAutoBuyUnlearnedContent", overlay)
     content:SetAllPoints(overlay)
@@ -681,7 +549,10 @@ local function build()
             line:Hide()
         end
     end
-    header:SetScript("OnClick", onHeaderClick)
+    -- A plain title: the template's collapse control is not used.
+    header:SetScript("OnClick", nil)
+    if header.GetCollapseButton and header:GetCollapseButton() then header:GetCollapseButton():Hide() end
+    if header.SetTooltipText then header:SetTooltipText(nil) end
 
     closeButton = createCloseButton(header)
     closeButton:SetPoint("RIGHT", header, "RIGHT", -2, 0)
@@ -741,14 +612,6 @@ local function build()
     driver:SetScript("OnHide", schedule)
 end
 
-local function placeContent(container)
-    if content:GetParent() ~= container then
-        content:SetParent(container)
-        content:ClearAllPoints()
-        content:SetAllPoints(container)
-    end
-end
-
 local function setBoxTop(withNote)
     box:ClearAllPoints()
     if withNote then
@@ -778,40 +641,14 @@ local function clearList(signature)
     end
 end
 
--- Draws the shared content in its current container. Only CAB frames are
--- written or measured here.
-local function renderContent(mode, source, childKey, inSection)
-    local saved = settings()
-    local collapsed = inSection and saved and saved.sectionCollapsed or false
-    if header.GetCollapseButton and header:GetCollapseButton() then
-        local collapse = header:GetCollapseButton()
-        collapse:SetShown(inSection)
-        if inSection and header.UpdateCollapsedState then header:UpdateCollapsedState(collapsed) end
-    end
-    closeButton:SetShown(not inSection)
-    if header.SetTooltipText then
-        header:SetTooltipText(inSection and (inCombat() and L.NATIVE_RECIPES_AFTER_COMBAT
-            or L.NATIVE_RECIPES_SECTION_TOGGLE) or nil)
-    end
-    box:SetShown(not collapsed)
-    scrollBar:SetShown(not collapsed)
-
-    -- The section can outlive the feature until combat ends.
-    if mode ~= "all" and mode ~= "unlearned" then
-        setHeaderText(header, L.NATIVE_RECIPES_UNLEARNED, NORMAL_FONT_COLOR)
-        noteText:Hide()
-        setBoxTop(false)
-        clearList("inactive")
-        showEmpty(not collapsed and (source == "external" and L.NATIVE_RECIPES_OWN_ONLY
-            or L.NATIVE_RECIPES_AFTER_COMBAT) or nil)
-        return
-    end
+-- Draws the panel. Only CAB frames are written or measured here.
+local function renderContent(source, childKey)
     if source ~= "own" or not cache or cache.key ~= childKey then
         setHeaderText(header, L.NATIVE_RECIPES_UNLEARNED, NORMAL_FONT_COLOR)
         noteText:Hide()
         setBoxTop(false)
         clearList("loading")
-        showEmpty(not collapsed and L.NATIVE_RECIPES_LOADING or nil)
+        showEmpty(L.NATIVE_RECIPES_LOADING)
         return
     end
 
@@ -832,7 +669,7 @@ local function renderContent(mode, source, childKey, inSection)
         setHeaderText(header, L.NATIVE_RECIPES_UNLEARNED_COUNT:format(total), NORMAL_FONT_COLOR)
     end
     noteText:SetText(L.NATIVE_RECIPES_SLOT_NOTE)
-    noteText:SetShown(slotsFiltered and not collapsed)
+    noteText:SetShown(slotsFiltered)
     setBoxTop(slotsFiltered)
     status.shown = #kept
 
@@ -850,12 +687,11 @@ local function renderContent(mode, source, childKey, inSection)
     elseif total == 0 then empty = L.NATIVE_RECIPES_NONE
     elseif #kept == 0 and search then empty = L.NATIVE_RECIPES_NO_MATCH
     elseif #kept == 0 and skillUpOnly then empty = L.NATIVE_RECIPES_SKILLUP_EMPTY end
-    showEmpty(not collapsed and empty or nil)
+    showEmpty(empty)
 end
 
 local function hideFeature()
     if overlay then overlay:Hide() end
-    if section then section:Hide() end
     if tooltipRow and GameTooltip and GameTooltip:IsOwned(tooltipRow) then GameTooltip:Hide() end
     tooltipRow = nil
 end
@@ -869,11 +705,6 @@ end
 
 local function flushInner()
     local mode = Filter.GetMode()
-    if pendingMode and not inCombat() then
-        local saved = settings()
-        if saved then saved.mode = pendingMode end
-        pendingMode, mode = nil, Filter.GetMode()
-    end
     local source = ns.API.ProfessionSourceState()
     local childKey = ns.API.GetProfessionKey()
     if source == "own" then
@@ -881,74 +712,41 @@ local function flushInner()
         local info = page.professionInfo
         if type(info) ~= "table" or info.professionID ~= childKey then source = "loading" end
     end
-    local padMode = gamepad()
-    local active = not failed and not padMode and source ~= "external"
+    local active = not failed and not gamepad() and source ~= "external"
     local effective = active and mode or "learned"
-    -- Another add-on may move the list while CAB's layout is in place.
-    if layout.saved and layout.applied > 0 and not layout.unsupported and anchorMoved() then
-        markUnsupported()
-    end
-    if effective == "all" and layout.unsupported then effective = "learned" end
-    local desired = desiredHeight(mode, source)
-    local combat = inCombat()
-    local applying = desired ~= layout.applied and not combat
     local visible = list:IsVisible()
     status.mode, status.effective, status.source, status.childKey = mode, effective, source, childKey
     status.shown = 0
 
     if visible and active then showTip(source) end
 
-    -- A geometry change hides CAB's content for this flush: nothing measures
-    -- CAB frames anchored to the list in the same execution as SetPoint.
-    local showOverlay = effective == "unlearned" and not applying
-    local showSection = layout.applied > 0 and not applying and not layout.unsupported
-    if showOverlay then
+    if effective == "unlearned" then
         local level = list:GetFrameLevel()
         overlay:SetFrameLevel(level + 50)
         overlayArt:SetFrameLevel(level + 51)
-        placeContent(overlay)
         content:SetFrameLevel(level + 53)
         overlay:Show()
-        section:Hide()
-    elseif showSection then
-        section:SetFrameLevel(list:GetFrameLevel() + 2)
-        section:SetHeight(layout.applied - SECTION_GAP)
-        placeContent(section)
-        content:SetFrameLevel(section:GetFrameLevel() + 1)
-        section:Show()
-        overlay:Hide()
+        if visible then
+            if source == "own" then ensureData(childKey) end
+            renderContent(source, childKey)
+        end
     else
         hideFeature()
-    end
-
-    if visible and (showOverlay or showSection) then
-        if source == "own" and (effective == "all" or effective == "unlearned") then ensureData(childKey) end
-        renderContent(effective, source, childKey, showSection)
     end
     if refreshTooltip then
         refreshTooltip = nil
         if tooltipRow and tooltipRow.record and tooltipRow:IsVisible() and GameTooltip
             and GameTooltip:IsOwned(tooltipRow) then showRecipeTooltip(tooltipRow) end
     end
-
-    -- Last statement: the only native write of the feature.
-    if desired ~= layout.applied then
-        layout.pending = combat or nil
-        if not combat then applyGeometry(desired) end
-    else
-        layout.pending = nil
-    end
 end
 
 flush = function()
     scheduled = nil
     if not installed then return end
-    if settling then return end -- endSettle schedules the next flush
     local ok = xpcall(flushInner, report)
     if not ok and not failed then
         failed = true
         hideFeature()
-        schedule() -- gives the native list its height back, out of combat
     end
 end
 
@@ -956,35 +754,23 @@ end
 -- Mode changes and the native Filter menu
 ---------------------------------------------------------------------------
 
-local function canSelect(value)
-    local current = Filter.GetMode()
-    if value == current then return true end
-    if value == "all" and layout.unsupported then return false end
-    -- Entering or leaving All changes the native layout: never in combat.
-    if (value == "all" or current == "all") and inCombat() then return false end
-    return true
-end
-
+-- Showing or hiding CAB's panel changes nothing native: allowed in combat too.
 function Filter.SetMode(mode)
     if type(mode) ~= "string" or not MODES[mode] then return false end
     local saved = settings()
     if not saved then return false end
     if saved.mode == mode then return true end
-    if not canSelect(mode) then return false end
-    saved.mode, pendingMode = mode, nil
+    saved.mode = mode
     schedule()
     return true
 end
 
 -- The native Reset (X) restores the default filters, CAB's included.
 local function onReset()
-    if Filter.GetMode() == DEFAULT_MODE then return end
-    if not Filter.SetMode(DEFAULT_MODE) then pendingMode = DEFAULT_MODE end
-    schedule()
+    Filter.SetMode(DEFAULT_MODE)
 end
 
 local function radioLabel(value)
-    if value == "all" then return L.NATIVE_RECIPES_ALL end
     if value == "learned" then return L.NATIVE_RECIPES_LEARNED end
     -- Only a read for the current skill line, recipes and source is counted.
     local key = ns.API.GetProfessionKey()
@@ -995,7 +781,6 @@ local function radioLabel(value)
 end
 
 local RADIO_HELP = {
-    all = "NATIVE_RECIPES_ALL_HELP",
     learned = "NATIVE_RECIPES_LEARNED_HELP",
     unlearned = "NATIVE_RECIPES_UNLEARNED_HELP",
 }
@@ -1014,16 +799,10 @@ local function modifyMenu(owner, root)
     for _, value in ipairs(MODE_ORDER) do
         local label = radioLabel(value)
         local radio = MenuUtil.CreateRadio(label, isSelected, setSelected, value)
-        if radio.SetEnabled then radio:SetEnabled(function() return canSelect(value) end) end
         if radio.SetTooltip and GameTooltip_SetTitle and GameTooltip_AddNormalLine then
             radio:SetTooltip(function(tooltip)
                 GameTooltip_SetTitle(tooltip, label)
                 GameTooltip_AddNormalLine(tooltip, L[RADIO_HELP[value]], true)
-                if value == "all" and layout.unsupported then
-                    GameTooltip_AddNormalLine(tooltip, L.NATIVE_RECIPES_LAYOUT_UNSUPPORTED, true)
-                elseif not canSelect(value) then
-                    GameTooltip_AddNormalLine(tooltip, L.NATIVE_RECIPES_AFTER_COMBAT, true)
-                end
             end)
         end
         entries[#entries + 1] = radio
@@ -1049,7 +828,6 @@ local EVENTS = {
     "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE",
     "TRADE_SKILL_DATA_SOURCE_CHANGING", "TRADE_SKILL_DATA_SOURCE_CHANGED",
     "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED", "SPELL_DATA_LOAD_RESULT",
-    "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
 }
 
@@ -1057,8 +835,8 @@ local function onEvent(_, event, ...)
     if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
         local source, functionName = ...
         if not secret(source) and source == addonName then
-            lastBlocked = string.format("%s %s (%s, %d)", event, tostring(not secret(functionName) and functionName or "?"),
-                Filter.GetMode(), layout.applied)
+            lastBlocked = string.format("%s %s (%s)", event, tostring(not secret(functionName) and functionName or "?"),
+                Filter.GetMode())
         end
         return
     elseif event == "SPELL_DATA_LOAD_RESULT" then
@@ -1106,8 +884,7 @@ function Filter.Install()
     if not recipeList or not recipeList.SearchBox or not recipeList.FilterDropdown
         or type(CreateFrame) ~= "function" or type(hooksecurefunc) ~= "function"
         or type(CreateScrollBoxListTreeListView) ~= "function" or type(CreateTreeDataProvider) ~= "function"
-        or not ScrollUtil or type(ScrollUtil.InitScrollBoxListWithScrollBar) ~= "function"
-        or type(recipeList.GetNumPoints) ~= "function" then
+        or not ScrollUtil or type(ScrollUtil.InitScrollBoxListWithScrollBar) ~= "function" then
         return false
     end
     page, list = craftingPage, recipeList
@@ -1185,10 +962,8 @@ function Filter.DebugLines()
         for index = 1, math.min(DEBUG_SAMPLE, #names) do sample[index] = names[index] end
         lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_SAMPLE:format(#sample > 0 and table.concat(sample, ", ") or "-")
     end
-    local layoutText = tostring(layout.applied)
-    if layout.unsupported then layoutText = layoutText .. " (unsupported)"
-    elseif layout.pending then layoutText = layoutText .. " (pending)" end
-    if failed then layoutText = layoutText .. " (error)" end
-    lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_LAYOUT:format(layoutText, tostring(settling == true), lastBlocked or "-")
+    local blocked = lastBlocked or "-"
+    if failed then blocked = blocked .. " (error)" end
+    lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_BLOCKED:format(blocked)
     return lines
 end

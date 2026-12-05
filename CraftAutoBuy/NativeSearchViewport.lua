@@ -166,10 +166,7 @@ end
 
 local function sync(state)
     if InCombatLockdown and InCombatLockdown() then return end
-    -- Right after the unlearned-recipes filter moves the list, measuring it here
-    -- could run Blizzard's row setup from add-on code. Wait for the engine.
     local filter = ns.NativeRecipeFilter
-    if filter and filter.IsSettling and filter.IsSettling() then return end
     local list, info = state.list, state.page.professionInfo
     local query = list:IsVisible() and list.SearchBox:GetText()
     -- An explicit recipe opening belongs to Blizzard's own list until the next

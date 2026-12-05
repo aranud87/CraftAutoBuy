@@ -720,29 +720,6 @@ local function updateSlots(form)
     reflowSlots()
 end
 
-local queuedScroll
-
--- The unlearned-recipes filter can move the native list. Until the engine has
--- laid it out, measuring a row could run Blizzard's row setup from CAB code.
-local function settling()
-    local filter = ns.NativeRecipeFilter
-    return filter and filter.IsSettling and filter.IsSettling() or false
-end
-
-local function refreshQueuedRows()
-    if settling() and C_Timer and C_Timer.After then
-        C_Timer.After(0, refreshQueuedRows)
-        return
-    end
-    local scroll = queuedScroll
-    queuedScroll = nil
-    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-    if scroll and page and page.RecipeList and page.RecipeList.ScrollBox == scroll
-        and scroll:IsVisible() and active() then
-        scroll:ForEachFrame(attachRow)
-    end
-end
-
 function NativeUI.Install()
     if not hooksecurefunc or not ns.API then return false end
     local form = ns.API.GetForm()
@@ -784,33 +761,24 @@ function NativeUI.Install()
             end)
         end
     end
-    if scroll.ForEachFrame then
-        if settling() and C_Timer and C_Timer.After then
-            if queuedScroll ~= scroll then
-                queuedScroll = scroll
-                C_Timer.After(0, refreshQueuedRows)
-            end
-        else
-            scroll:ForEachFrame(attachRow)
-        end
-    end
+    if scroll.ForEachFrame then scroll:ForEachFrame(attachRow) end
     updateSlots(form)
     return true
 end
 
-local refreshDeferred
-function NativeUI.Refresh()
-    -- Restoring or painting rows measures their labels: wait for the engine.
-    if settling() and C_Timer and C_Timer.After then
-        if not refreshDeferred then
-            refreshDeferred = true
-            C_Timer.After(0, function()
-                refreshDeferred = nil
-                NativeUI.Refresh()
-            end)
-        end
-        return
+local queuedScroll
+
+local function refreshQueuedRows()
+    local scroll = queuedScroll
+    queuedScroll = nil
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    if scroll and page and page.RecipeList and page.RecipeList.ScrollBox == scroll
+        and scroll:IsVisible() and active() then
+        scroll:ForEachFrame(attachRow)
     end
+end
+
+function NativeUI.Refresh()
     context = nil
     if not combatLayout() then
         for form in pairs(deferredLayouts)do pendingLayouts[form]=true;deferredLayouts[form]=nil end

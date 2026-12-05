@@ -126,41 +126,37 @@ le devis pour le projet en cours.
 ## Recettes non apprises dans la fenêtre du métier
 
 Le menu **Filtre** de la liste native des recettes commence par
-**Recettes : Toutes / Apprises / Non apprises**. Le choix est mémorisé pour
-ton personnage et vaut pour tous ses métiers.
+**Recettes : Apprises / Non apprises**. Le choix est mémorisé pour ton
+personnage et vaut pour tous ses métiers.
 
 - **Apprises** (par défaut) : la liste de Blizzard reste telle quelle.
 - **Non apprises** : un panneau CAB recouvre la liste avec les recettes du
   métier ouvert que tu n’as pas encore apprises. La recherche et le bouton
   **Filtre** restent utilisables au-dessus. Le **✕** de l’en-tête revient aux
   recettes apprises.
-- **Toutes** : la liste native garde tes recettes apprises en haut ; une section
-  **Non apprises** repliable s’affiche en dessous. Clique sur son en-tête pour
-  la replier ou la déplier.
 
 Les recettes non apprises viennent de la liste que le jeu fournit pour ton
 personnage : CAB n’ajoute pas de recettes d’une autre faction ou d’une autre
 classe tirées de son index. Elles sont rangées par catégorie, dans le même ordre
 que la liste native, et suivent la recherche (nom ou niveau d’objet, par
-exemple `~25`) ainsi que le filtre **Gain de compétence**. Avec le filtre des
-recettes fabricables, la section est vide puisqu’une recette non apprise ne peut
-pas être fabriquée ; les filtres d’emplacement ne s’y appliquent pas.
+exemple `~25`) ainsi que le filtre **Gain de compétence**. La recherche de CAB
+ne porte que sur le nom des recettes, alors que celle du jeu trouve aussi des
+recettes dont le nom ne contient pas le texte cherché. Avec le filtre des recettes fabricables, le panneau est vide puisqu’une
+recette non apprise ne peut pas être fabriquée ; les filtres d’emplacement ne
+s’y appliquent pas.
 
 Survole une recette non apprise pour voir où l’apprendre (quand le jeu
 l’indique) et ses composants. **Maj-clic** la lie dans la discussion. Un clic
 simple ne fait rien : une recette non apprise ne peut être ni sélectionnée
 ni fabriquée, et la fiche du métier garde la dernière recette apprise choisie.
 
-**Toutes** réduit la hauteur de la liste native. Ce changement de disposition
-n’a jamais lieu en combat : passer à **Toutes**, le quitter ou replier la
-section attend la fin du combat. Le filtre est désactivé en mode manette et
-pour les métiers liés, de guilde ou de PNJ ; la liste reprend alors sa taille
-d’origine. Le bouton de réinitialisation du menu **Filtre** revient aussi à
-**Apprises**. Si un autre addon déplace la liste des recettes, **Toutes**
-devient indisponible.
+Le panneau appartient à CAB : il ne modifie pas la liste de Blizzard et
+fonctionne aussi en combat. Le filtre est désactivé en mode manette et pour les
+métiers liés, de guilde ou de PNJ ; la liste de Blizzard s’affiche alors. Le
+bouton de réinitialisation du menu **Filtre** revient aussi à **Apprises**.
 
 `/cab debug` indique ce que le jeu liste pour le métier ouvert : recettes
-apprises, non apprises, exclues, et l’état de la disposition.
+apprises, non apprises et exclues.
 
 ## Transferts dans la banque personnelle
 
