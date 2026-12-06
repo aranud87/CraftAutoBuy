@@ -153,3 +153,21 @@ Sans recherche ni filtre, « non apprises » et « affichées » sont égaux
 `verification-codex-0aaf19a.md`. Le panneau montre bien tout ce que le client
 liste, après les exclusions. Aucune lecture partielle et aucune action
 bloquée.
+
+## 8. Fabrication après Non apprises, sur 18449a9 (`/console taintLog 1`)
+
+Le joueur a utilisé Non apprises et la fiche, est revenu en Apprises, puis a
+fabriqué une recette avec le bouton de fabrication.
+
+```
+Vous créez : [Élixir de sang de Troll].
+CraftAutoBuy : Terminé : 1 fabrication(s).
+CraftAutoBuy : Recette 3451 ; métier 171 ; Terminé : 1 fabrication(s).
+CraftAutoBuy : Recettes non apprises : mode learned, état own, ligne de métier 171 ; 196 listées, 85 apprises, 96 non apprises, 0 affichées.
+CraftAutoBuy : Exclues : autre ligne de métier 0, premier rang appris 0, sort connu 0, factices 0, refonte 0, récolte 0, Saison de la découverte 15.
+CraftAutoBuy : Dernière action bloquée : -.
+```
+
+La fabrication a abouti et aucune action n'a été bloquée
+(ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN pour CraftAutoBuy). Le contenu
+de `Logs/taint.log` n'a pas été transmis.
