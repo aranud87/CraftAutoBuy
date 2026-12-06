@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("zhCN", {
     NATIVE_RECIPES_LINK_HINT = "Shift+点击：在聊天中链接此配方。",
     NATIVE_RECIPES_TIP = "新功能：配方列表的筛选菜单可以显示你未学会的配方（已学会 / 未学会）。",
     DEBUG_NATIVE_RECIPES = "未学会的配方：模式 %s，状态 %s，技能线 %s；列出 %d，已学会 %d，未学会 %d，显示 %d。",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "已排除：其他技能线 %d，首个等级已学会 %d，法术已知 %d，占位 %d，再造 %d，采集 %d。",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "已排除：其他技能线 %d，首个等级已学会 %d，法术已知 %d，占位 %d，再造 %d，采集 %d，探索赛季 %d。",
     DEBUG_NATIVE_RECIPES_SOURCES = "有来源文本：%d；来源类型：%s。",
     DEBUG_NATIVE_RECIPES_INDEX = "配方索引 %s：%d 个配方既未学会也未被游戏列出。",
     DEBUG_NATIVE_RECIPES_SAMPLE = "前几个未学会的配方：%s",

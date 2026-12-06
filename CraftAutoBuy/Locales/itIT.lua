@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("itIT", {
     NATIVE_RECIPES_LINK_HINT = "Maiusc-clic: collega la ricetta in chat.",
     NATIVE_RECIPES_TIP = "Novità: il menu Filtro dell’elenco delle ricette può mostrare le ricette non apprese (Apprese / Non apprese).",
     DEBUG_NATIVE_RECIPES = "Ricette non apprese: modalità %s, stato %s, linea di abilità %s; %d elencate, %d apprese, %d non apprese, %d mostrate.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "Escluse: altra linea di abilità %d, primo grado appreso %d, incantesimo noto %d, fittizie %d, rifacimento %d, raccolta %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "Escluse: altra linea di abilità %d, primo grado appreso %d, incantesimo noto %d, fittizie %d, rifacimento %d, raccolta %d, Stagione della Scoperta %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "Con testo di provenienza: %d; tipi di provenienza: %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "Indice delle ricette %s: %d ricette né note né elencate dal gioco.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "Prime ricette non apprese: %s",

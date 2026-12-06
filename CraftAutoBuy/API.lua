@@ -582,6 +582,24 @@ end
 -- Reads every unlearned recipe of the child skill line the page shows.
 -- Returns a result table, or nil and a reason. A result whose complete field
 -- is false missed some records and should be read again shortly.
+-- Root categories named "SEASON OF DISCOVERY" in TradeSkillCategory of
+-- Forever 1.60.1.71309 (one per profession: 171, 164, 185, 333, 202, 165, 197).
+-- The client still lists their 287 Classic Season of Discovery recipes as
+-- unlearned, but Forever does not offer them.
+local SEASON_CATEGORIES = {
+    [2592] = true, [2593] = true, [2594] = true, [2595] = true, [2596] = true, [2597] = true, [2598] = true,
+}
+
+local function seasonalCategory(categoryID, cache)
+    local id, guard = categoryID, 0
+    while positiveInteger(id) and guard < 16 do
+        if SEASON_CATEGORIES[id] then return true end
+        local category = unlearnedCategory(id, cache)
+        id, guard = category and category.parentID, guard + 1
+    end
+    return false
+end
+
 function API.ReadUnlearnedRecipes(childKey)
     if not positiveInteger(childKey) or API.ProfessionSourceState() ~= "own"
         or API.GetProfessionKey() ~= childKey then
@@ -591,7 +609,8 @@ function API.ReadUnlearnedRecipes(childKey)
     local ok, ids = call(C_TradeSkillUI.GetAllRecipeIDs)
     local count = ok and arraySize(ids)
     if not count or count == 0 then return nil, L.RECIPES_LOADING end
-    local excluded = {otherLine = 0, firstRankLearned = 0, knownBySpellbook = 0, dummy = 0, recraft = 0, gathering = 0}
+    local excluded = {otherLine = 0, firstRankLearned = 0, knownBySpellbook = 0, dummy = 0, recraft = 0, gathering = 0,
+        season = 0}
     local result = {key = childKey, sourceCounter = counter, total = count, learned = 0, unlearned = 0,
         complete = true, excluded = excluded, records = {}, byID = {}, categories = {}, pendingNames = {}}
     local processed, categoryCache = {}, {}
@@ -637,6 +656,8 @@ function API.ReadUnlearnedRecipes(childKey)
                     if dummy then excluded.dummy = excluded.dummy + 1
                     elseif recraft then excluded.recraft = excluded.recraft + 1
                     elseif gathering then excluded.gathering = excluded.gathering + 1
+                    elseif seasonalCategory(headInfo.categoryID, categoryCache) then
+                        excluded.season = excluded.season + 1
                     elseif API.IsRecipeSpellKnown(head) == true then
                         -- A stale learned flag right after learning a recipe.
                         excluded.knownBySpellbook = excluded.knownBySpellbook + 1

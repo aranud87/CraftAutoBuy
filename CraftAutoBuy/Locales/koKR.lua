@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("koKR", {
     NATIVE_RECIPES_LINK_HINT = "Shift-클릭: 대화창에 제작법을 링크합니다.",
     NATIVE_RECIPES_TIP = "새 기능: 제작법 목록의 필터 메뉴에서 배우지 않은 제작법을 표시할 수 있습니다(배움 / 배우지 않음).",
     DEBUG_NATIVE_RECIPES = "배우지 않은 제작법: 모드 %s, 상태 %s, 기술 계열 %s; 목록 %d, 배움 %d, 배우지 않음 %d, 표시 %d.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "제외: 다른 기술 계열 %d, 첫 단계 배움 %d, 알려진 주문 %d, 더미 %d, 재제작 %d, 채집 %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "제외: 다른 기술 계열 %d, 첫 단계 배움 %d, 알려진 주문 %d, 더미 %d, 재제작 %d, 채집 %d, 발견의 시즌 %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "획득처 문구 있음: %d; 획득처 유형: %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "제작법 색인 %s: 알지 못하고 게임 목록에도 없는 제작법 %d개.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "처음 몇 개의 배우지 않은 제작법: %s",

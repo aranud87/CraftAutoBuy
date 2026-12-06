@@ -350,7 +350,7 @@ ns.Locale.RegisterLocale("frFR", {
     NATIVE_RECIPES_LINK_HINT = "Maj-clic : lier la recette dans la discussion.",
     NATIVE_RECIPES_TIP = "Nouveau : le menu Filtre de la liste des recettes peut afficher tes recettes non apprises (Apprises / Non apprises).",
     DEBUG_NATIVE_RECIPES = "Recettes non apprises : mode %s, état %s, ligne de métier %s ; %d listées, %d apprises, %d non apprises, %d affichées.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "Exclues : autre ligne de métier %d, premier rang appris %d, sort connu %d, factices %d, refonte %d, récolte %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "Exclues : autre ligne de métier %d, premier rang appris %d, sort connu %d, factices %d, refonte %d, récolte %d, Saison de la découverte %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "Avec un texte de source : %d ; types de source : %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "Index des recettes %s : %d recettes ni connues ni listées par le jeu.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "Premières recettes non apprises : %s",

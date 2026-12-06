@@ -940,7 +940,7 @@ function Filter.DebugLines()
     if result then
         local excluded = result.excluded
         lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_EXCLUDED:format(excluded.otherLine, excluded.firstRankLearned,
-            excluded.knownBySpellbook, excluded.dummy, excluded.recraft, excluded.gathering)
+            excluded.knownBySpellbook, excluded.dummy, excluded.recraft, excluded.gathering, excluded.season)
         local withSource, types, typeList = 0, {}, {}
         for _, record in ipairs(result.records) do
             local info = ns.API.ReadUnlearnedRecipeDetails(record.recipeID)

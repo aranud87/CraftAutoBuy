@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("enUS", {
     NATIVE_RECIPES_LINK_HINT = "Shift-click: link the recipe in chat.",
     NATIVE_RECIPES_TIP = "New: the Filter menu of the recipe list can show your unlearned recipes (Learned / Unlearned).",
     DEBUG_NATIVE_RECIPES = "Unlearned recipes: mode %s, state %s, skill line %s; %d listed, %d learned, %d unlearned, %d shown.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "Excluded: other skill line %d, learned first rank %d, known spell %d, dummy %d, recraft %d, gathering %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "Excluded: other skill line %d, learned first rank %d, known spell %d, dummy %d, recraft %d, gathering %d, Season of Discovery %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "With a source text: %d; source types: %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "Recipe index %s: %d recipes neither known nor listed by the game.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "First unlearned recipes: %s",

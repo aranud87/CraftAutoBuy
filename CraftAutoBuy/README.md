@@ -137,7 +137,8 @@ personnage et vaut pour tous ses métiers.
 
 Les recettes non apprises viennent de la liste que le jeu fournit pour ton
 personnage : CAB n’ajoute pas de recettes d’une autre faction ou d’une autre
-classe tirées de son index. Elles sont rangées par catégorie, dans le même ordre
+classe tirées de son index. Le client liste encore les recettes de la Saison
+de la découverte de WoW Classic, que Forever ne propose pas : CAB les écarte. Elles sont rangées par catégorie, dans le même ordre
 que la liste native, et suivent la recherche (nom ou niveau d’objet, par
 exemple `~25`) ainsi que le filtre **Gain de compétence**. La recherche de CAB
 ne porte que sur le nom des recettes, alors que celle du jeu trouve aussi des

@@ -19,7 +19,8 @@ occur during crafting, including when the search field is empty.
 with **Recipes: Learned / Unlearned**. **Learned**, the default, leaves
 Blizzard's list unchanged. **Unlearned** covers the list with the recipes of the
 open profession that you have not learned yet, as the game lists them for your
-character. Hover over an unlearned recipe to see its reagents; Shift-click
+character, without the Classic Season of Discovery recipes that the client
+still lists but Forever does not offer. Hover over an unlearned recipe to see its reagents; Shift-click
 links it in chat. Unlearned recipes cannot be selected or crafted. The choice
 is saved per character. The filter is off in gamepad mode and for linked,
 guild or NPC professions. The reset button of the Filter menu returns to
@@ -101,7 +102,9 @@ De brèves saccades peuvent encore survenir pendant la fabrication, même avec l
 recettes commence par **Recettes : Apprises / Non apprises**. **Apprises**, le
 choix par défaut, laisse la liste de Blizzard inchangée. **Non apprises**
 recouvre la liste avec les recettes du métier ouvert que vous n’avez pas encore
-apprises, telles que le jeu les indique pour votre personnage. Survolez une
+apprises, telles que le jeu les indique pour votre personnage, sans les
+recettes de la Saison de la découverte de WoW Classic que le client liste encore
+mais que Forever ne propose pas. Survolez une
 recette non apprise pour voir ses composants ; Maj-clic la lie dans la
 discussion. Une recette non apprise ne peut être ni sélectionnée ni fabriquée.
 Le choix est mémorisé par personnage. Le filtre est désactivé en mode manette

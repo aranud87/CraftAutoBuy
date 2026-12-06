@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("deDE", {
     NATIVE_RECIPES_LINK_HINT = "Umschalt-Klick: Rezept im Chat verlinken.",
     NATIVE_RECIPES_TIP = "Neu: Das Filtermenü der Rezeptliste kann deine nicht erlernten Rezepte anzeigen (Erlernt / Nicht erlernt).",
     DEBUG_NATIVE_RECIPES = "Nicht erlernte Rezepte: Modus %s, Status %s, Fertigkeitslinie %s; %d aufgeführt, %d erlernt, %d nicht erlernt, %d angezeigt.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "Ausgeschlossen: andere Fertigkeitslinie %d, erster Rang erlernt %d, bekannter Zauber %d, Platzhalter %d, Umfertigung %d, Sammeln %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "Ausgeschlossen: andere Fertigkeitslinie %d, erster Rang erlernt %d, bekannter Zauber %d, Platzhalter %d, Umfertigung %d, Sammeln %d, Saison der Entdeckungen %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "Mit Quellentext: %d; Quellentypen: %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "Rezeptindex %s: %d Rezepte weder bekannt noch vom Spiel aufgeführt.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "Erste nicht erlernte Rezepte: %s",

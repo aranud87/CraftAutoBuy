@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("esMX", {
     NATIVE_RECIPES_LINK_HINT = "Mayús-clic: vincular la receta en el chat.",
     NATIVE_RECIPES_TIP = "Novedad: el menú Filtro de la lista de recetas puede mostrar tus recetas no aprendidas (Aprendidas / No aprendidas).",
     DEBUG_NATIVE_RECIPES = "Recetas no aprendidas: modo %s, estado %s, línea de habilidad %s; %d listadas, %d aprendidas, %d no aprendidas, %d mostradas.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "Excluidas: otra línea de habilidad %d, primer rango aprendido %d, hechizo conocido %d, ficticias %d, recreación %d, recolección %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "Excluidas: otra línea de habilidad %d, primer rango aprendido %d, hechizo conocido %d, ficticias %d, recreación %d, recolección %d, Temporada de descubrimientos %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "Con texto de origen: %d; tipos de origen: %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "Índice de recetas %s: %d recetas ni conocidas ni listadas por el juego.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "Primeras recetas no aprendidas: %s",

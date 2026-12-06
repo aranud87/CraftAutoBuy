@@ -347,7 +347,7 @@ ns.Locale.RegisterLocale("ptBR", {
     NATIVE_RECIPES_LINK_HINT = "Shift-clique: vincular a receita no bate-papo.",
     NATIVE_RECIPES_TIP = "Novidade: o menu Filtro da lista de receitas pode exibir suas receitas não aprendidas (Aprendidas / Não aprendidas).",
     DEBUG_NATIVE_RECIPES = "Receitas não aprendidas: modo %s, estado %s, linha de perícia %s; %d listadas, %d aprendidas, %d não aprendidas, %d exibidas.",
-    DEBUG_NATIVE_RECIPES_EXCLUDED = "Excluídas: outra linha de perícia %d, primeiro grau aprendido %d, feitiço conhecido %d, fictícias %d, recriação %d, coleta %d.",
+    DEBUG_NATIVE_RECIPES_EXCLUDED = "Excluídas: outra linha de perícia %d, primeiro grau aprendido %d, feitiço conhecido %d, fictícias %d, recriação %d, coleta %d, Temporada de Descobertas %d.",
     DEBUG_NATIVE_RECIPES_SOURCES = "Com texto de origem: %d; tipos de origem: %s.",
     DEBUG_NATIVE_RECIPES_INDEX = "Índice de receitas %s: %d receitas nem conhecidas nem listadas pelo jogo.",
     DEBUG_NATIVE_RECIPES_SAMPLE = "Primeiras receitas não aprendidas: %s",
