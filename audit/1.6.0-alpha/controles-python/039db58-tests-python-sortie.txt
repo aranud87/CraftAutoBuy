@@ -1,0 +1,248 @@
+....FFFFFFFFF...................................
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+======================================================================
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+Target 1.60.1.70938 vs 1.60.1.70938 (data and supplied client interface): 10/10 identical exports
+Client gate accepts build 1.60.1.70938 with supplied interface 16001
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+Target 1.60.1.71037 vs 1.60.1.70938 (data and supplied client interface): 10/10 identical exports
+Client gate accepts build 1.60.1.71037 with supplied interface 16001
+FAIL: test_addon_command_cannot_disappear (test_locales.LocaleCheckerTests.test_addon_command_cannot_disappear)
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+----------------------------------------------------------------------
+Target 1.60.1.71091 vs 1.60.1.70938 (data and supplied client interface): 10/10 identical exports
+Client gate accepts build 1.60.1.71091 with supplied interface 16001
+Traceback (most recent call last):
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 95, in test_addon_command_cannot_disappear
+    self.run_checker("koKR.lua:AUTO_BUY_DISABLED: command /cab differs from English")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARN[137 chars]ish'] != ['ERROR: koKR.lua:AUTO_BUY_DISABLED: command /cab [17 chars]ish']
+
+First differing element 0:
+Target 1.60.1.71139 vs 1.60.1.71309 (data and supplied client interface): 10/10 identical exports
+Client gate accepts build 1.60.1.71139 with supplied interface 16001
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+Target 1.60.1.71309 vs 1.60.1.71309 (data and supplied client interface): 10/10 identical exports
+Client gate accepts build 1.60.1.71309 with supplied interface 16001
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+'ERROR: koKR.lua:AUTO_BUY_DISABLED: command /cab differs from English'
+Target 1.60.1.71037 vs 1.60.1.70938 (data and supplied client interface): 10/10 identical exports
+
+First list contains 2 additional elements.
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+First extra element 1:
+Target 1.60.1.71038 vs 1.60.1.71309 (data only): 10/10 identical exports
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP'
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+Target 1.60.1.71038 vs 1.60.1.71309 (data and supplied client interface): 10/10 identical exports
+
+- ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP',
+-  'ERROR: koKR.lua:AUTO_BUY_DISABLED: command /cab differs from English']
+? ^
+
++ ['ERROR: koKR.lua:AUTO_BUY_DISABLED: command /cab differs from English']
+? ^
+
+
+======================================================================
+FAIL: test_current_release_passes (test_locales.LocaleCheckerTests.test_current_release_passes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 78, in test_current_release_passes
+    self.run_checker()
+Recipe index: 12 professions, 2534 candidates, 2533 unique spells, 12 parent relations; verified
+Target 1.60.1.71038 vs 1.60.1.71309 (data and supplied client interface): 9/10 identical exports
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 48, in run_checker
+    self.assertEqual(result.returncode, 0, result.stdout)
+AssertionError: 1 != 0 : ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP
+ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP
+
+
+======================================================================
+FAIL: test_duplicate_toc_entry_is_rejected (test_locales.LocaleCheckerTests.test_duplicate_toc_entry_is_rejected)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 117, in test_duplicate_toc_entry_is_rejected
+    self.run_checker("TOC: duplicate Lua entry")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERR[24 chars]ntry', 'ERROR: enUS.lua: unused key NATIVE_REC[75 chars]ELP'] != ['ERR[24 chars]ntry']
+
+First list contains 2 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+
+- ['ERROR: TOC: duplicate Lua entry',
+?                                   ^
+
++ ['ERROR: TOC: duplicate Lua entry']
+?                                   ^
+
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP']
+
+======================================================================
+FAIL: test_english_must_load_before_other_packs (test_locales.LocaleCheckerTests.test_english_must_load_before_other_packs)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 113, in test_english_must_load_before_other_packs
+    self.run_checker("TOC: load Localization.lua then Locales/enUS.lua before other packs and modules")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERR[79 chars]ules', 'ERROR: enUS.lua: unused key NATIVE_REC[75 chars]ELP'] != ['ERR[79 chars]ules']
+
+First list contains 2 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+
+  ['ERROR: TOC: load Localization.lua then Locales/enUS.lua before other packs '
+-  'and modules',
+?               ^
+
++  'and modules']
+?               ^
+
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP']
+
+======================================================================
+FAIL: test_explicit_line_break_count_is_preserved (test_locales.LocaleCheckerTests.test_explicit_line_break_count_is_preserved)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 99, in test_explicit_line_break_count_is_preserved
+    self.run_checker("esES.lua:BANK_OVERRIDE_PROMPT: explicit line breaks differ from English")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNE[146 chars]ish'] != ['ERROR: esES.lua:BANK_OVERRIDE_PROMPT: explicit li[26 chars]ish']
+
+First differing element 0:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+'ERROR: esES.lua:BANK_OVERRIDE_PROMPT: explicit line breaks differ from English'
+
+First list contains 2 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP'
+
+- ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP',
+-  'ERROR: esES.lua:BANK_OVERRIDE_PROMPT: explicit line breaks differ from '
+? ^
+
++ ['ERROR: esES.lua:BANK_OVERRIDE_PROMPT: explicit line breaks differ from '
+? ^
+
+   'English']
+
+======================================================================
+FAIL: test_missing_translation_is_rejected_in_french_and_another_locale (test_locales.LocaleCheckerTests.test_missing_translation_is_rejected_in_french_and_another_locale) (locale='frFR')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 86, in test_missing_translation_is_rejected_in_french_and_another_locale
+    self.run_checker(f"{code}: incomplete release pack (1 keys would use English)")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARN[132 chars]sh)'] != ['ERROR: frFR: incomplete release pack (1 keys would use English)']
+
+First differing element 0:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+'ERROR: frFR: incomplete release pack (1 keys would use English)'
+
+First list contains 2 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP'
+
+- ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP',
+-  'ERROR: frFR: incomplete release pack (1 keys would use English)']
+? ^
+
++ ['ERROR: frFR: incomplete release pack (1 keys would use English)']
+? ^
+
+
+======================================================================
+FAIL: test_missing_translation_is_rejected_in_french_and_another_locale (test_locales.LocaleCheckerTests.test_missing_translation_is_rejected_in_french_and_another_locale) (locale='deDE')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 86, in test_missing_translation_is_rejected_in_french_and_another_locale
+    self.run_checker(f"{code}: incomplete release pack (1 keys would use English)")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARN[199 chars]sh)'] != ['ERROR: deDE: incomplete release pack (1 keys would use English)']
+
+First differing element 0:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+'ERROR: deDE: incomplete release pack (1 keys would use English)'
+
+First list contains 3 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP'
+
+- ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP',
+-  'ERROR: frFR: incomplete release pack (1 keys would use English)',
+-  'ERROR: deDE: incomplete release pack (1 keys would use English)']
+? ^
+
++ ['ERROR: deDE: incomplete release pack (1 keys would use English)']
+? ^
+
+
+======================================================================
+FAIL: test_pack_present_on_disk_must_be_loaded_by_toc (test_locales.LocaleCheckerTests.test_pack_present_on_disk_must_be_loaded_by_toc)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 103, in test_pack_present_on_disk_must_be_loaded_by_toc
+    self.run_checker("TOC: translation not loaded: esMX.lua")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERR[37 chars].lua', 'ERROR: enUS.lua: unused key NATIVE_REC[75 chars]ELP'] != ['ERR[37 chars].lua']
+
+First list contains 2 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+
+- ['ERROR: TOC: translation not loaded: esMX.lua',
+?                                                ^
+
++ ['ERROR: TOC: translation not loaded: esMX.lua']
+?                                                ^
+
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP']
+
+======================================================================
+FAIL: test_placeholder_order_is_checked_even_with_same_types_and_count (test_locales.LocaleCheckerTests.test_placeholder_order_is_checked_even_with_same_types_and_count)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 91, in test_placeholder_order_is_checked_even_with_same_types_and_count
+    self.run_checker("itIT.lua:CRAFTING_BATCH: placeholder types/order differ from English")
+  File "%TEMP%\CAB-audit-tests-1d7b7fbbdd9f4abf99379af229203e61\ftag\tests\test_locales.py", line 55, in run_checker
+    self.assertEqual(result.stdout.splitlines(), ["ERROR: " + expected_error])
+AssertionError: Lists differ: ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARN[144 chars]ish'] != ['ERROR: itIT.lua:CRAFTING_BATCH: placeholder type[24 chars]ish']
+
+First differing element 0:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP'
+'ERROR: itIT.lua:CRAFTING_BATCH: placeholder types/order differ from English'
+
+First list contains 2 additional elements.
+First extra element 1:
+'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP'
+
+- ['ERROR: enUS.lua: unused key NATIVE_RECIPES_LEARNED_HELP',
+-  'ERROR: enUS.lua: unused key NATIVE_RECIPES_UNLEARNED_HELP',
+-  'ERROR: itIT.lua:CRAFTING_BATCH: placeholder types/order differ from English']
+? ^
+
++ ['ERROR: itIT.lua:CRAFTING_BATCH: placeholder types/order differ from English']
+? ^
+
+
+----------------------------------------------------------------------
+Ran 47 tests in 5.907s
+
+FAILED (failures=9)
