@@ -53,7 +53,8 @@ H.spellsKnown[110] = true
 
 -- API reader
 local result = ns.API.ReadUnlearnedRecipes(2485)
-check(result and result.complete, "read is complete")
+check(result and result.complete and result.categoriesPending == true,
+    "read is complete; the unknown category 999 is read again later")
 check(result.unlearned == 5, "five unlearned kept (101,102,103,107,111): " .. tostring(result.unlearned))
 check(result.byID[107] and not result.byID[108], "rank chain folded to its first rank")
 check(result.excluded.otherLine == 1 and result.excluded.firstRankLearned == 1 and result.excluded.dummy == 1
@@ -204,11 +205,11 @@ for _, f in ipairs(H.allFrames) do if f.events and f.events.BAG_UPDATE_DELAYED a
 eventFrameEarly.scripts.OnEvent(eventFrameEarly, "BAG_UPDATE_DELAYED"); H.frames(2)
 check(sheetTexts():find("2 / 2 Item2589", 1, true), "sheet: counts refresh after bag update")
 -- A recipe Blizzard selects replaces the sheet.
-page:SelectRecipe({recipeID = 100})
-page:SelectRecipe({recipeID = 100})
-check(sheet:IsShown(), "native reselection of the same recipe keeps the sheet")
+-- Blizzard calls SelectRecipe only for a new selection: any call closes the
+-- sheet, even before CAB has seen a first native selection.
 page:SelectRecipe({recipeID = 105})
-check(not sheet:IsShown() and not row.Selected.shown, "native selection change closes the sheet")
+row = nil; findRow(box.dp:GetRootNode())
+check(not sheet:IsShown() and not row.Selected.shown, "native selection closes the sheet")
 -- Close button
 row.scripts.OnClick(row); H.frames(2)
 check(sheet:IsShown(), "sheet reopened")
@@ -342,13 +343,145 @@ check(Filter.GetMode() == "learned" and not overlay:IsShown(), "close button ret
 check(#H.log == 0, "the native list is never written")
 check(H.measured == 0, "no native measurement by the filter")
 
+-- Counter-audit scenarios (Codex, 039db58)
+local function rowFor(recipeID)
+    local found
+    local function walkRows(node)
+        for _, n in ipairs(node.nodes) do
+            if n.data.record and n.data.record.recipeID == recipeID then found = n.frame end
+            walkRows(n)
+        end
+    end
+    walkRows(box.dp:GetRootNode())
+    return found
+end
+local function fire(event, ...) eventFrame.scripts.OnEvent(eventFrame, event, ...) end
+local function wait(seconds) H.time = H.time + seconds; H.frames(2) end
+Filter.SetMode("unlearned"); H.frames(3)
+local function headerCount() return header.Text:GetText() end
+local before = headerCount()
+check(before == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(3), "scenario start: three unlearned: " .. before)
+
+-- 1. A recipe the client cannot read yet comes back without a profession change.
+H.recipes[120] = {name = "Elixir tardif", learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+H.unreadable = {[120] = true}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+check(headerCount() == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(3), "partial read: readable recipes shown")
+local partialNote
+for _, child in ipairs(content.children) do
+    if child.kind == "FontString" and type(child.text) == "string" and child.text:find(L.NATIVE_RECIPES_PARTIAL, 1, true) then partialNote = child end
+end
+check(partialNote and partialNote.shown, "partial read: the panel says the list is incomplete")
+for _ = 1, 9 do wait(1.1) end
+check(headerCount() == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(3), "partial read: still three while unreadable")
+H.unreadable = nil
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(3)
+check(headerCount() == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(4), "partial read: a list update brings it back: " .. headerCount())
+check(not partialNote.shown, "partial read: note gone once complete")
+-- Same, with no event at all: the slower retries find it.
+H.recipes[121] = {name = "Elixir tres tardif", learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+H.unreadable = {[121] = true}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+for _ = 1, 9 do wait(1.1) end
+H.unreadable = nil
+wait(5.1)
+check(headerCount() == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(5), "partial read: late retry without event: " .. headerCount())
+-- Leaving and coming back to Unlearned also reads again.
+H.recipes[122] = {name = "Elixir du retour", learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+H.unreadable = {[122] = true}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+for _ = 1, 40 do wait(5.1) end
+H.unreadable = nil
+Filter.SetMode("learned"); H.frames(2); Filter.SetMode("unlearned"); H.frames(3)
+check(headerCount() == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(6), "partial read: Learned then Unlearned reads again: " .. headerCount())
+-- Every record unreadable: loading, not "no recipe".
+H.unreadable = {}
+for id in pairs(H.recipes) do H.unreadable[id] = true end
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+local emptyShown
+for _, child in ipairs(content.children) do if child.kind == "FontString" and child.shown and child.text == L.NATIVE_RECIPES_NONE then emptyShown = true end end
+check(not emptyShown, "all records unreadable: never 'no unlearned recipe'")
+H.unreadable = nil
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(3)
+
+-- 2. A sheet opened before its schematic exists fills in once it arrives.
+H.noSchematic = {[120] = true}
+local lateRow = rowFor(120)
+check(lateRow, "row for the late recipe")
+lateRow.scripts.OnEnter(lateRow); lateRow.scripts.OnLeave(lateRow)
+lateRow.scripts.OnClick(lateRow); H.frames(2)
+check(sheet:IsShown() and not sheetTexts():find("Item1120", 1, true), "sheet without schematic: no output yet")
+H.noSchematic = nil
+H.frames(3)
+check(sheetTexts():find("Item1120", 1, true) and sheetTexts():find("Item2589", 1, true),
+    "sheet without schematic: output and reagents once it arrives")
+-- An unreadable bag count is "?", not 0.
+local itemCount = C_Item.GetItemCount
+C_Item.GetItemCount = function() return nil end
+Filter.RefreshSheet(); H.frames(2)
+check(sheetTexts():find("? / 2 Item2589", 1, true), "unreadable bag count shown as ?")
+C_Item.GetItemCount = itemCount
+
+-- 3. While the source changes, the previous sheet waits hidden.
+H.changing = true
+fire("TRADE_SKILL_DATA_SOURCE_CHANGING"); H.frames(2)
+check(not sheet:IsShown(), "source changing: sheet hidden")
+H.changing = false
+fire("TRADE_SKILL_DATA_SOURCE_CHANGED"); H.frames(3)
+check(sheet:IsShown(), "same profession back: sheet shown again")
+
+-- 4. Gamepad: a menu opened without entries also hides the panel and sheet.
+H.gamepad = true
+local padMenu = H.openMenu(list.FilterDropdown)
+H.frames(2)
+check(#padMenu.items == 2 and not overlay:IsShown() and not sheet:IsShown(), "gamepad: menu, panel and sheet agree")
+H.gamepad = false; Filter.Refresh(); H.frames(3)
+
+-- 5. Learned mode: a recipe learned through the spellbook leaves the count.
+local count = #ns.API.ReadUnlearnedRecipes(2485).records
+Filter.SetMode("learned"); H.frames(2)
+H.spellsKnown[122] = true
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(2)
+check(H.openMenu(list.FilterDropdown).items[3].text == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(count - 1),
+    "learned mode: count after a spellbook change")
+Filter.SetMode("unlearned"); H.frames(3)
+
+-- 6. Skill-up colour follows the skill without a new read.
+H.skillup = true; H.frames(1); Filter.Refresh(); H.frames(2)
+local skillBefore = headerCount()
+H.recipes[120].canSkillUp, H.recipes[120].relativeDifficulty = true, 0
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(3)
+check(headerCount() ~= skillBefore and rowFor(120) ~= nil, "skill-up filter follows a list update: " .. headerCount())
+H.skillup = false; Filter.Refresh(); H.frames(2)
+
+-- 7. A failed name load keeps the name pending.
+H.spellNames = {}
+H.recipes[123] = {learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+check(rowFor(123) and rowFor(123).Label:GetText() == L.RECIPE_FALLBACK:format(123), "name not loaded: fallback")
+fire("SPELL_DATA_LOAD_RESULT", 123, false); H.frames(2)
+H.spellNames[123] = "Potion nommee"
+fire("SPELL_DATA_LOAD_RESULT", 123, true); H.frames(2)
+check(rowFor(123).Label:GetText() == "Potion nommee", "name arrives after a failed load")
+
+-- 8. /cab debug: recipe IDs in the sample, partial reads flagged.
+local sampleLine
+for _, line in ipairs(Filter.DebugLines()) do if line:find("%(%d+%)") then sampleLine = line end end
+check(sampleLine ~= nil, "debug sample shows recipe IDs")
+H.unreadable = {[121] = true}
+local partialLine
+for _, line in ipairs(Filter.DebugLines()) do if line == L.DEBUG_NATIVE_RECIPES_PARTIAL then partialLine = true end end
+check(partialLine, "debug flags a partial read")
+H.unreadable = nil
+
 -- Error containment
 local getText = list.SearchBox.GetText
 list.SearchBox.GetText = function() error("boom") end
-Filter.SetMode("unlearned"); H.frames(3)
+Filter.SetMode("learned"); Filter.SetMode("unlearned"); H.frames(3)
 check(H.errors and #H.errors == 1, "error reported once: " .. table.concat(H.errors or {}, " / "))
 check(not overlay:IsShown(), "error: feature hidden")
 list.SearchBox.GetText = getText
+check(not sheet:IsShown(), "error: sheet hidden too")
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

@@ -19,6 +19,10 @@ local MODES = {learned = true, unlearned = true}
 local MODE_ORDER = {"learned", "unlearned"}
 local DEFAULT_MODE = "learned"
 local RETRY_DELAYS = {.2, .5, 1, 1, 1, 1, 1, 1}
+-- After those, an incomplete read is tried again at this pace while shown.
+local LATE_RETRY_DELAY = 5
+local LATE_RETRIES = 24 -- two minutes; then a list update or reopening the panel starts again
+local DETAIL_RETRY_DELAY = 1
 local CATEGORY_TEMPLATE = "ProfessionsRecipeListCategoryTemplate"
 local BACKGROUND_ATLAS = "Professions-background-summarylist"
 local MAX_TOOLTIP_REAGENTS = 8
@@ -34,7 +38,7 @@ local DEBUG_SAMPLE = 5
 local page, list
 local overlay, overlayArt, content, header, closeButton, box, scrollBar, emptyText, noteText
 local eventFrame, driver
-local sheet, selectedID, nativeRecipeID
+local sheet, selectedID
 local installed, hooksInstalled, failed, reported
 local scheduled, flushPending
 local cache, cacheKey, attempts, retryAt = nil, nil, 0, nil
@@ -148,12 +152,21 @@ local function currentCacheKey(childKey)
         tostring(sourceEpoch), tostring(learnedEpoch)}, ":")
 end
 
-local function dropKnownRecipes()
+-- After a list update: drop the recipes now learned (flag or spellbook) and
+-- refresh what changes with the skill (skill-up colour, disabled state).
+local VOLATILE_FIELDS = {"canSkillUp", "relativeDifficulty", "disabled", "disabledReason"}
+local function refreshRecords()
     local kept, changed = {}, false
     for _, record in ipairs(cache.records) do
-        if ns.API.IsRecipeSpellKnown(record.recipeID) == true then
+        local state = ns.API.ReadUnlearnedRecipeState and ns.API.ReadUnlearnedRecipeState(record.recipeID)
+        if (state and state.learned) or ns.API.IsRecipeSpellKnown(record.recipeID) == true then
             cache.byID[record.recipeID], changed = nil, true
         else
+            if state then
+                for _, field in ipairs(VOLATILE_FIELDS) do
+                    if record[field] ~= state[field] then record[field], changed = state[field], true end
+                end
+            end
             kept[#kept + 1] = record
         end
     end
@@ -163,29 +176,54 @@ local function dropKnownRecipes()
     end
 end
 
+-- A partial read, or names or categories still loading: read again later.
+local function needsReread()
+    return cache == nil or not cache.complete or cache.namesPending == true or cache.categoriesPending == true
+end
+
+-- What the list shows from a read: records and the categories they use.
+local function contentSignature(result)
+    local parts = {}
+    for _, record in ipairs(result.records) do
+        parts[#parts + 1] = table.concat({record.recipeID, record.name, record.categoryID,
+            tostring(record.canSkillUp), tostring(record.disabled)}, ":")
+    end
+    for id, category in pairs(result.categories) do
+        parts[#parts + 1] = table.concat({id, category.name, tostring(category.parentID)}, ":")
+    end
+    table.sort(parts)
+    return table.concat(parts, "\031")
+end
+
+-- New evidence that the client may now answer: start a fresh retry cycle.
+local function kickReread()
+    if needsReread() then attempts, retryAt = 0, nil end
+end
+
 local function ensureData(childKey)
     local key = currentCacheKey(childKey)
     if key ~= cacheKey then
         cache, cacheKey, attempts, retryAt, details = nil, key, 0, nil, {}
         recheckSpells = false
     end
-    if cache and cache.complete then
-        -- After a craft, only a newly learned spell can change the list.
-        if recheckSpells then
-            recheckSpells = false
-            dropKnownRecipes()
-        end
-        return
+    if cache and recheckSpells then
+        recheckSpells = false
+        refreshRecords()
     end
-    if retryAt or attempts > #RETRY_DELAYS then return end
+    if not needsReread() or retryAt or attempts > #RETRY_DELAYS + LATE_RETRIES then return end
     attempts = attempts + 1
     local result = ns.API.ReadUnlearnedRecipes(childKey)
     if result then
-        result.version = (cache and cache.version or 0) + 1
+        -- A retry that reads the same thing does not rebuild the list.
+        local signature = contentSignature(result)
+        local same = cache and cache.key == result.key and cache.signature == signature
+        result.signature = signature
+        result.version = same and cache.version or ((cache and cache.version or 0) + 1)
         cache, recheckSpells = result, false
     end
-    if (not result or not result.complete) and attempts <= #RETRY_DELAYS then
-        retryAt = now() + RETRY_DELAYS[attempts]
+    -- Keep trying while the list is shown: the client can answer late.
+    if needsReread() and attempts <= #RETRY_DELAYS + LATE_RETRIES then
+        retryAt = now() + (RETRY_DELAYS[attempts] or LATE_RETRY_DELAY)
         wakeDriver()
     end
 end
@@ -337,13 +375,23 @@ local function colorRGB(color, r, g, b)
     return r, g, b
 end
 
+-- Only a complete read is kept: a schematic the client has not given yet is
+-- asked for again on the next hover or sheet render.
 local function recipeDetails(recipeID)
     local info = details[recipeID]
     if not info then
         info = ns.API.ReadUnlearnedRecipeDetails(recipeID)
-        details[recipeID] = info
+        if info.complete then details[recipeID] = info end
     end
     return info
+end
+
+-- Tooltip setters return false when the client has nothing to show yet.
+local function tooltipSet(method, ...)
+    local setter = GameTooltip[method]
+    if type(setter) ~= "function" then return false end
+    local ok, result = pcall(setter, GameTooltip, ...)
+    return ok and result ~= false and GameTooltip:NumLines() > 0
 end
 
 local function showRecipeTooltip(row)
@@ -352,14 +400,9 @@ local function showRecipeTooltip(row)
     tooltipRow = row
     local info = recipeDetails(record.recipeID)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    local shown = false
-    if info.outputItemID and GameTooltip.SetRecipeResultItem then
-        shown = pcall(GameTooltip.SetRecipeResultItem, GameTooltip, record.recipeID)
-    end
-    if not shown and GameTooltip.SetSpellByID then
-        shown = pcall(GameTooltip.SetSpellByID, GameTooltip, record.recipeID)
-    end
-    if not shown or GameTooltip:NumLines() == 0 then
+    local shown = info.outputItemID ~= nil and tooltipSet("SetRecipeResultItem", record.recipeID)
+    if not shown then shown = tooltipSet("SetSpellByID", record.recipeID) end
+    if not shown then
         GameTooltip:SetText(record.name, colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1))
     end
     local nr, ng, nb = colorRGB(NORMAL_FONT_COLOR, 1, .82, 0)
@@ -587,9 +630,7 @@ end
 local function showItemTooltip(frame)
     if not frame.itemID or not GameTooltip then return end
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
-    if not (GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, frame.itemID)) then
-        GameTooltip:SetText(ns.ItemName(frame.itemID))
-    end
+    if not tooltipSet("SetItemByID", frame.itemID) then GameTooltip:SetText(ns.ItemName(frame.itemID)) end
     GameTooltip:Show()
 end
 
@@ -597,9 +638,8 @@ local function showResultTooltip(frame)
     local recipeID = selectedID
     if not recipeID or not GameTooltip then return end
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
-    local shown = GameTooltip.SetRecipeResultItem and pcall(GameTooltip.SetRecipeResultItem, GameTooltip, recipeID)
-    if not shown and GameTooltip.SetSpellByID then shown = pcall(GameTooltip.SetSpellByID, GameTooltip, recipeID) end
-    if not shown or GameTooltip:NumLines() == 0 then
+    local shown = tooltipSet("SetRecipeResultItem", recipeID) or tooltipSet("SetSpellByID", recipeID)
+    if not shown then
         local record = cache and cache.byID[recipeID]
         GameTooltip:SetText(record and record.name or "", colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1))
     end
@@ -790,7 +830,10 @@ local function coverLayer()
     -- And add-on frames parented elsewhere but anchored to the page or the schematic.
     if UIParent and type(UIParent.GetChildren) == "function" then
         ok, children = pcall(function() return {UIParent:GetChildren()} end)
+        local checked = 0
         for _, child in ipairs(ok and children or {}) do
+            checked = checked + 1
+            if checked > MAX_SCANNED_FRAMES then break end
             if not seen[child] and child ~= window and frameMethod(child, "IsShown") == true
                 and type(child.GetNumPoints) == "function" then
                 local count = frameMethod(child, "GetNumPoints") or 0
@@ -804,8 +847,29 @@ local function coverLayer()
     return strata, math.min(level + SHEET_LEVEL, MAX_FRAME_LEVEL)
 end
 
-local function renderSheet(childKey)
+local detailRetryPending
+local function retryDetailsLater()
+    if detailRetryPending or not C_Timer or type(C_Timer.After) ~= "function" then return end
+    detailRetryPending = true
+    pcall(C_Timer.After, DETAIL_RETRY_DELAY, function()
+        detailRetryPending = nil
+        if sheet and sheet:IsShown() then schedule() end
+    end)
+end
+
+local function bagCountText(itemID)
+    local bags = ns.API.ReadBagCount and ns.API.ReadBagCount(itemID)
+    if type(bags) ~= "number" then return "?", nil end
+    return tostring(bags), bags
+end
+
+local function renderSheet(childKey, source)
     if not sheet then return end
+    -- While the page changes profession or source, the sheet waits hidden.
+    if source ~= "own" then
+        if sheet:IsShown() then sheet:Hide() end
+        return
+    end
     local record = selectedID and cache and cache.key == childKey and cache.byID[selectedID]
     if not record then
         if selectedID then closeSheet() end
@@ -813,6 +877,8 @@ local function renderSheet(childKey)
         return
     end
     local parts, info = sheetParts, recipeDetails(record.recipeID)
+    -- No schematic yet: show what is known and read it again shortly.
+    if not info.complete then retryDetailsLater() end
     -- A failed scan must not turn the whole feature off: fall back to the page.
     local scanned, strata, level = pcall(coverLayer)
     if not scanned then strata, level = page:GetFrameStrata(), page:GetFrameLevel() + SHEET_LEVEL end
@@ -849,9 +915,8 @@ local function renderSheet(childKey)
             name = name .. (info.outputMin == info.outputMax and (" ×" .. info.outputMin)
                 or (" ×" .. info.outputMin .. "-" .. info.outputMax))
         end
-        local bags = ns.API.ReadBagCount and ns.API.ReadBagCount(outputID)
-        fillItemRow(parts.output, outputID, name,
-            type(bags) == "number" and bags > 0 and L.NATIVE_RECIPES_SHEET_OWNED:format(bags) or "")
+        local _, bags = bagCountText(outputID)
+        fillItemRow(parts.output, outputID, name, bags and bags > 0 and L.NATIVE_RECIPES_SHEET_OWNED:format(bags) or "")
     end
     regions[#regions + 1] = {parts.outputLabel, outputID ~= nil, 14}
     regions[#regions + 1] = {parts.output, outputID ~= nil, 6}
@@ -860,11 +925,11 @@ local function renderSheet(childKey)
     for index, row in ipairs(parts.rows) do
         local reagent = reagents[index]
         if reagent then
-            local bags = ns.API.ReadBagCount and ns.API.ReadBagCount(reagent.itemID) or 0
-            if type(bags) ~= "number" then bags = 0 end
+            -- An unreadable bag count shows "?", never a misleading 0.
+            local text, bags = bagCountText(reagent.itemID)
             fillItemRow(row, reagent.itemID,
-                tostring(bags) .. " / " .. tostring(reagent.quantity) .. " " .. ns.ItemName(reagent.itemID),
-                reagentSources(reagent.itemID), bags >= reagent.quantity)
+                text .. " / " .. tostring(reagent.quantity) .. " " .. ns.ItemName(reagent.itemID),
+                reagentSources(reagent.itemID), bags ~= nil and bags >= reagent.quantity)
         end
         regions[#regions + 1] = {row, reagent ~= nil, index == 1 and 6 or 4}
     end
@@ -921,7 +986,6 @@ local function build()
     -- A plain title: the template's collapse control is not used.
     header:SetScript("OnClick", nil)
     if header.GetCollapseButton and header:GetCollapseButton() then header:GetCollapseButton():Hide() end
-    if header.SetTooltipText then header:SetTooltipText(nil) end
 
     closeButton = createCloseButton(header)
     closeButton:SetPoint("RIGHT", header, "RIGHT", -2, 0)
@@ -940,9 +1004,9 @@ local function build()
     noteText:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 6, -1)
     noteText:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", -6, -1)
     noteText:SetJustifyH("LEFT")
-    -- Some translations need a second line in the 280 px list.
+    -- Some translations need more lines in the 280 px list.
     noteText:SetWordWrap(true)
-    noteText:SetMaxLines(2)
+    noteText:SetMaxLines(4)
     noteText:Hide()
 
     box = CreateFrame("Frame", nil, content, "WowScrollBoxList")
@@ -1039,9 +1103,14 @@ local function renderContent(source, childKey)
     else
         setHeaderText(header, L.NATIVE_RECIPES_UNLEARNED_COUNT:format(total), NORMAL_FONT_COLOR)
     end
-    noteText:SetText(L.NATIVE_RECIPES_SLOT_NOTE)
-    noteText:SetShown(slotsFiltered)
-    setBoxTop(slotsFiltered)
+    -- A partial read is said so while it is read again (ensureData).
+    local partial = not cache.complete
+    local notes = {}
+    if partial then notes[#notes + 1] = L.NATIVE_RECIPES_PARTIAL end
+    if slotsFiltered then notes[#notes + 1] = L.NATIVE_RECIPES_SLOT_NOTE end
+    noteText:SetText(table.concat(notes, " "))
+    noteText:SetShown(#notes > 0)
+    setBoxTop(#notes > 0)
     status.shown = #kept
 
     local signature = table.concat({cacheKey or "", tostring(cache.version), search and search.raw or "",
@@ -1055,7 +1124,7 @@ local function renderContent(source, childKey)
 
     local empty
     if makeable then empty = L.NATIVE_RECIPES_MAKEABLE
-    elseif total == 0 then empty = L.NATIVE_RECIPES_NONE
+    elseif total == 0 then empty = partial and L.NATIVE_RECIPES_LOADING or L.NATIVE_RECIPES_NONE
     elseif #kept == 0 and search then empty = L.NATIVE_RECIPES_NO_MATCH
     elseif #kept == 0 and skillUpOnly then empty = L.NATIVE_RECIPES_SKILLUP_EMPTY end
     showEmpty(empty)
@@ -1101,7 +1170,7 @@ local function flushInner()
         if visible then
             if source == "own" then ensureData(childKey) end
             renderContent(source, childKey)
-            renderSheet(childKey)
+            renderSheet(childKey, source)
         end
     else
         hideFeature()
@@ -1134,6 +1203,7 @@ function Filter.SetMode(mode)
     if not saved then return false end
     if saved.mode == mode then return true end
     saved.mode = mode
+    if mode == "unlearned" then kickReread() end
     schedule()
     return true
 end
@@ -1147,20 +1217,29 @@ local function radioLabel(value)
     if value == "learned" then return L.NATIVE_RECIPES_LEARNED end
     -- Only a read for the current skill line, recipes and source is counted.
     local key = ns.API.GetProfessionKey()
-    if cache and key and cache.key == key and cacheKey == currentCacheKey(key) then
+    if cache and key and cache.key == key and cacheKey == currentCacheKey(key) and cache.complete then
+        -- A list update since the read may have taught a recipe: count after it.
+        if recheckSpells then
+            recheckSpells = false
+            refreshRecords()
+        end
         return L.NATIVE_RECIPES_UNLEARNED_COUNT:format(#cache.records)
     end
     return L.NATIVE_RECIPES_UNLEARNED
 end
 
-local RADIO_HELP = {
-    learned = "NATIVE_RECIPES_LEARNED_HELP",
-    unlearned = "NATIVE_RECIPES_UNLEARNED_HELP",
-}
+local function radioHelp(value)
+    if value == "learned" then return L.NATIVE_RECIPES_LEARNED_HELP end
+    return L.NATIVE_RECIPES_UNLEARNED_HELP
+end
 
 local function modifyMenu(owner, root)
     if not installed or failed or not list or owner ~= list.FilterDropdown then return end
-    if gamepad() or ns.API.ProfessionSourceState() == "external" then return end
+    if gamepad() or ns.API.ProfessionSourceState() == "external" then
+        -- No entries: make sure the panel and the sheet agree with the menu.
+        schedule()
+        return
+    end
     if not MenuUtil or type(MenuUtil.CreateTitle) ~= "function" or type(MenuUtil.CreateRadio) ~= "function"
         or type(root) ~= "table" or type(root.Insert) ~= "function" then return end
     local entries = {MenuUtil.CreateTitle(L.NATIVE_RECIPES_FILTER_TITLE)}
@@ -1175,7 +1254,7 @@ local function modifyMenu(owner, root)
         if radio.SetTooltip and GameTooltip_SetTitle and GameTooltip_AddNormalLine then
             radio:SetTooltip(function(tooltip)
                 GameTooltip_SetTitle(tooltip, label)
-                GameTooltip_AddNormalLine(tooltip, L[RADIO_HELP[value]], true)
+                GameTooltip_AddNormalLine(tooltip, radioHelp(value), true)
             end)
         end
         entries[#entries + 1] = radio
@@ -1189,7 +1268,10 @@ end
 if Menu and type(Menu.ModifyMenu) == "function" then
     pcall(Menu.ModifyMenu, "MENU_PROFESSIONS_FILTER", function(owner, root)
         local ok = xpcall(function() modifyMenu(owner, root) end, report)
-        if not ok then failed = true end
+        if not ok then
+            failed = true
+            pcall(hideFeature)
+        end
     end)
 end
 
@@ -1214,22 +1296,29 @@ local function onEvent(_, event, ...)
         end
         return
     elseif event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" then
-        -- Counts, names and icons on the open sheet.
-        if sheet and sheet:IsShown() then schedule() end
+        -- Counts, names and icons on the open sheet. An item tooltip rebuilt
+        -- by the client loses CAB's lines: show the hovered row's again.
+        local hovered = event == "GET_ITEM_INFO_RECEIVED" and tooltipRow ~= nil
+        if hovered then refreshTooltip = true end
+        if hovered or (sheet and sheet:IsShown()) then schedule() end
         return
     elseif event == "SPELL_DATA_LOAD_RESULT" then
         local spellID, success = ...
         if secret(spellID) or not cache or not cache.pendingNames[spellID] then return end
-        cache.pendingNames[spellID] = nil
         local record = cache.byID[spellID]
         local ok, name = pcall(C_Spell and C_Spell.GetSpellName, spellID)
+        -- A failed load keeps the name pending: the next read asks again.
         if not success or not record or not ok or type(name) ~= "string" or secret(name) or name == "" then return end
+        cache.pendingNames[spellID] = nil
+        cache.namesPending = next(cache.pendingNames) ~= nil
         record.name, record.searchKey = name, ns.Locale.SearchText(name)
         cache.version = (cache.version or 0) + 1
     elseif event == "NEW_RECIPE_LEARNED" or event == "SKILL_LINES_CHANGED" then
         learnedEpoch = learnedEpoch + 1
     elseif event == "TRADE_SKILL_LIST_UPDATE" then
         recheckSpells = true
+        -- The client may now answer what a partial read missed.
+        kickReread()
     elseif event == "TRADE_SKILL_CLOSE" then
         -- Blizzard resets its own selection when the window closes; so does the sheet.
         closeSheet()
@@ -1267,13 +1356,13 @@ local function installHooks()
     if list.SearchBox and list.SearchBox.HookScript then list.SearchBox:HookScript("OnTextChanged", schedule) end
     local reset = list.FilterDropdown and list.FilterDropdown.ResetButton
     if reset and reset.HookScript then reset:HookScript("OnClick", onReset) end
-    -- Another recipe selected by Blizzard (objective tracker, new-recipe toast) replaces the sheet.
+    -- Blizzard calls the page's SelectRecipe only for a new selection: the list
+    -- fires OnRecipeSelected when the recipe changes, and the objective
+    -- tracker or a new-recipe toast select explicitly. Any such call replaces
+    -- the sheet. A rebuild that keeps the same recipe does not call it.
     if type(page.SelectRecipe) == "function" then
-        hooksecurefunc(page, "SelectRecipe", function(_, recipeInfo)
-            local id = type(recipeInfo) == "table" and recipeInfo.recipeID
-            if type(id) ~= "number" or secret(id) then return end
-            if nativeRecipeID and id ~= nativeRecipeID and selectedID then closeSheet() end
-            nativeRecipeID = id
+        hooksecurefunc(page, "SelectRecipe", function()
+            if selectedID then closeSheet() end
         end)
     end
 end
@@ -1345,6 +1434,7 @@ function Filter.DebugLines()
         local excluded = result.excluded
         lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_EXCLUDED:format(excluded.otherLine, excluded.firstRankLearned,
             excluded.knownBySpellbook, excluded.dummy, excluded.recraft, excluded.gathering, excluded.season)
+        if not result.complete then lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_PARTIAL end
         local withSource, types, typeList = 0, {}, {}
         for _, record in ipairs(result.records) do
             local info = ns.API.ReadUnlearnedRecipeDetails(record.recipeID)
@@ -1359,11 +1449,17 @@ function Filter.DebugLines()
             #typeList > 0 and table.concat(typeList, ", ") or "-")
         local indexBuild, missing = indexComparison(childKey, result)
         if indexBuild then lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_INDEX:format(indexBuild, missing) end
-        local names, compare = {}, ns.Locale.NameComparator()
-        for _, record in ipairs(result.records) do names[#names + 1] = record.name end
-        table.sort(names, compare)
+        -- Names with their recipe IDs: two recipes can share a translated name.
+        local records, compare = {}, ns.Locale.NameComparator()
+        for _, record in ipairs(result.records) do records[#records + 1] = record end
+        table.sort(records, function(a, b)
+            if a.name ~= b.name then return compare(a.name, b.name) end
+            return a.recipeID < b.recipeID
+        end)
         local sample = {}
-        for index = 1, math.min(DEBUG_SAMPLE, #names) do sample[index] = names[index] end
+        for index = 1, math.min(DEBUG_SAMPLE, #records) do
+            sample[index] = records[index].name .. " (" .. records[index].recipeID .. ")"
+        end
         lines[#lines + 1] = L.DEBUG_NATIVE_RECIPES_SAMPLE:format(#sample > 0 and table.concat(sample, ", ") or "-")
     end
     local blocked = lastBlocked or "-"

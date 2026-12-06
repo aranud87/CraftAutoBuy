@@ -239,12 +239,12 @@ C_TradeSkillUI = {
     IsDataSourceChanging = function() return H.changing == true end,
     IsTradeSkillReady = function() return true end,
     GetAllRecipeIDs = function() local ids = {}; for id in pairs(H.recipes) do ids[#ids + 1] = id end; table.sort(ids); return ids end,
-    GetRecipeInfo = function(id) local r = H.recipes[id]; if not r then return nil end
+    GetRecipeInfo = function(id) local r = H.recipes[id]; if not r or (H.unreadable and H.unreadable[id]) then return nil end
         local copy = {}; for k, v in pairs(r) do copy[k] = v end; copy.recipeID = id; return copy end,
     IsRecipeInSkillLine = function(id, line) local r = H.recipes[id]; return r ~= nil and (r.line or 2485) == line end,
     GetCategoryInfo = function(id) return H.categories[id] end,
     GetRecipeSourceText = function(id) return H.recipes[id] and H.recipes[id].source end,
-    GetRecipeSchematic = function(id) return {outputItemID = 1000 + id, reagentSlotSchematics = {
+    GetRecipeSchematic = function(id) if H.noSchematic and H.noSchematic[id] then return nil end return {outputItemID = 1000 + id, reagentSlotSchematics = {
         {required = true, reagentType = 1, quantityRequired = 2, reagents = {{itemID = 2589}}},
         {required = false, reagentType = 0, quantityRequired = 1, reagents = {{itemID = 3}}},
     }} end,

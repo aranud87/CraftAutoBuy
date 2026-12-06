@@ -135,12 +135,12 @@ local function layoutContent(state, width, height, extent, initialOffset)
     updateArrows(slider)
 end
 
-local function enter(state, extent)
+local function enter(state, extent, resumeOffset)
     local box = state.box
     if not state.clip then createViewport(state) end
     local saved = {parent = box:GetParent(), width = box:GetWidth(), height = box:GetHeight(),
         points = {}, wheel = box:IsMouseWheelEnabled(), barShown = state.bar:IsShown()}
-    local offset = box:GetDerivedScrollOffset()
+    local offset = resumeOffset or box:GetDerivedScrollOffset()
     for i = 1, box:GetNumPoints() do saved.points[i] = {box:GetPoint(i)} end
     if #saved.points == 0 then return end
     state.saved = saved
@@ -171,9 +171,16 @@ local function sync(state)
     local query = list:IsVisible() and list.SearchBox:GetText()
     -- An explicit recipe opening belongs to Blizzard's own list until the next
     -- rebuild without openRecipeID (Blizzard_ProfessionsFrame.lua:176-195).
-    -- The list is never expanded under CAB's unlearned-recipes panel.
-    if not query or query == "" or not info or info.openRecipeID or not state.active()
-        or (filter and filter.CoversNativeList and filter.CoversNativeList()) then
+    -- The list is never expanded under CAB's unlearned-recipes panel. Its
+    -- position is kept for the same search when the panel goes away.
+    local covered = filter and filter.CoversNativeList and filter.CoversNativeList()
+    if not query or query == "" or not info or info.openRecipeID or not state.active() or covered then
+        if not covered then
+            state.resume = nil
+        elseif state.saved and state.clip then
+            state.resume = {query = state.query, professionID = state.professionID,
+                offset = state.clip:GetVerticalScroll()}
+        end
         leave(state)
         return
     end
@@ -184,7 +191,11 @@ local function sync(state)
     if height < 1 or extent <= height or extent > maxExtent then leave(state); return end
     state.labelPass = state.labelPass + 1
     if not state.saved then
-        enter(state, extent)
+        local resume = state.resume
+        state.resume = nil
+        local offset = resume and resume.query == query and resume.professionID == info.professionID
+            and resume.offset or nil
+        enter(state, extent, offset)
         state.query, state.professionID = query, info.professionID
     else
         layoutContent(state, state.clip:GetWidth(), height, extent)

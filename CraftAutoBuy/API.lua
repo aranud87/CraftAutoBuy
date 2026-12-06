@@ -621,8 +621,6 @@ function API.ReadUnlearnedRecipes(childKey)
         local info = positiveInteger(recipeID) and readRecipeInfo(recipeID)
         if not info then
             result.complete = false
-        elseif info.learned then
-            result.learned = result.learned + 1
         else
             local belongs = true
             if checkLine then
@@ -630,9 +628,13 @@ function API.ReadUnlearnedRecipes(childKey)
                 if lineOK and ordinaryBoolean(value) then belongs = value else belongs = nil end
             end
             if belongs == nil then
-                result.complete = false
+                -- A learned recipe is never listed, whatever its line.
+                if not info.learned then result.complete = false end
             elseif not belongs then
-                excluded.otherLine = excluded.otherLine + 1
+                if not info.learned then excluded.otherLine = excluded.otherLine + 1 end
+            elseif info.learned then
+                -- Learned recipes of the open skill line only.
+                result.learned = result.learned + 1
             else
                 -- A rank chain is listed by its first rank, as the native
                 -- list does. Bounded and cycle-safe, unlike GetFirstRecipe.
@@ -665,6 +667,11 @@ function API.ReadUnlearnedRecipes(childKey)
                     else
                         local name = recordName(head, headInfo, result.pendingNames)
                         local category = unlearnedCategory(headInfo.categoryID, categoryCache)
+                        -- An unreadable category is read again later instead of staying
+                        -- "uncategorized"; the recipe itself is listed.
+                        if positiveInteger(headInfo.categoryID) and not category then
+                            result.categoriesPending = true
+                        end
                         local _, disabled = optionalFlag(headInfo.disabled)
                         local record = {
                             recipeID = head, name = name, searchKey = ns.Locale.SearchText(name),
@@ -689,7 +696,9 @@ function API.ReadUnlearnedRecipes(childKey)
                         local guard = 0
                         while category and not result.categories[category.id] and guard < 16 do
                             result.categories[category.id] = category
-                            category, guard = unlearnedCategory(category.parentID, categoryCache), guard + 1
+                            local parentID = category.parentID
+                            category, guard = unlearnedCategory(parentID, categoryCache), guard + 1
+                            if parentID and not category then result.categoriesPending = true end
                         end
                     end
                 end
@@ -697,6 +706,7 @@ function API.ReadUnlearnedRecipes(childKey)
         end
     end
     result.unlearned = #result.records
+    result.namesPending = next(result.pendingNames) ~= nil
     if API.GetProfessionKey() ~= childKey or API.ProfessionSourceState() ~= "own"
         or API.ProfessionSourceCounter() ~= counter then
         return nil, L.PROFESSION_CHANGED
@@ -704,8 +714,26 @@ function API.ReadUnlearnedRecipes(childKey)
     return result
 end
 
+-- The fields of an unlearned recipe that change with the character's skill,
+-- read again on list updates. Nil when the client gives no usable answer.
+function API.ReadUnlearnedRecipeState(recipeID)
+    local info = positiveInteger(recipeID) and C_TradeSkillUI and readRecipeInfo(recipeID)
+    if not info then return nil end
+    local disabledOK, disabled = optionalFlag(info.disabled)
+    if not disabledOK then return nil end
+    return {
+        learned = info.learned,
+        canSkillUp = ordinaryBoolean(info.canSkillUp) and info.canSkillUp or nil,
+        relativeDifficulty = nonnegativeInteger(info.relativeDifficulty)
+            and info.relativeDifficulty <= 3 and info.relativeDifficulty or nil,
+        disabled = disabled == true,
+        disabledReason = readableName(info.disabledReason) and info.disabledReason or nil,
+    }
+end
+
 -- Details for the tooltip and the recipe sheet, read when a recipe is hovered
--- or clicked and cached per profession by NativeRecipeFilter.
+-- or clicked. complete is false while the client has no schematic for it yet:
+-- NativeRecipeFilter then reads it again instead of keeping an empty sheet.
 function API.ReadUnlearnedRecipeDetails(recipeID)
     local details = {reagents = {}}
     if not positiveInteger(recipeID) or not C_TradeSkillUI then return details end
@@ -713,6 +741,7 @@ function API.ReadUnlearnedRecipeDetails(recipeID)
     if ok and readableName(text) then details.sourceText = text end
     local schematicOK, schematic = call(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if schematicOK and type(schematic) == "table" and not (issecretvalue and issecretvalue(schematic)) then
+        details.complete = true
         if positiveInteger(schematic.outputItemID) then details.outputItemID = schematic.outputItemID end
         if positiveInteger(schematic.quantityMin) then
             details.outputMin = schematic.quantityMin
@@ -720,8 +749,8 @@ function API.ReadUnlearnedRecipeDetails(recipeID)
             details.outputMax = positiveInteger(maximum) and maximum >= schematic.quantityMin
                 and maximum or schematic.quantityMin
         end
-        -- Only required reagents with a single item are listed. This is a
-        -- display aid: nothing is planned or bought from it.
+        -- Required (or basic, unless explicitly optional) slots, by their first
+        -- item. This is a display aid: nothing is planned or bought from it.
         local slots = schematic.reagentSlotSchematics
         local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
         local byItem, order = {}, {}
@@ -729,7 +758,7 @@ function API.ReadUnlearnedRecipeDetails(recipeID)
             local slot = slots[index]
             local reagent = type(slot) == "table" and not (issecretvalue and issecretvalue(slot))
                 and not (issecretvalue and (issecretvalue(slot.required) or issecretvalue(slot.reagentType)))
-                and (slot.required == true or slot.reagentType == basicType)
+                and (slot.required == true or (slot.required ~= false and slot.reagentType == basicType))
                 and type(slot.reagents) == "table"
                 and not (issecretvalue and issecretvalue(slot.reagents)) and slot.reagents[1]
             if type(reagent) == "table" and not (issecretvalue and issecretvalue(reagent))

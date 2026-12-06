@@ -249,6 +249,9 @@ function Sidebar.Install()
             if ns.CancelBankConfirmation then ns.CancelBankConfirmation() end
             Sidebar.RequestNativeRestore(true)
             Sidebar.Refresh()
+            -- The unlearned panel and sheet are CAB frames: follow the switch
+            -- at once, in combat too, instead of waiting for the restore.
+            if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Refresh() end
         end)
         inputRegistered = true
     end
