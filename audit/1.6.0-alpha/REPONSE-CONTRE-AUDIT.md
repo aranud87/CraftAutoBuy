@@ -204,3 +204,22 @@ contre-audit.
   obtention sur Forever reste à établir ;
 - un emplacement à plusieurs composants possibles affiche son premier objet ;
 - la fluidité en Forge ou Travail du cuir n'a pas été mesurée.
+
+**Décision du joueur (après la bêta) : sélection après réouverture.**
+Le joueur pensait que la 1.5.3 gardait la recette sélectionnée après fermeture
+et réouverture de la fenêtre. L'analyse du code de la build 71309 montre que
+non :
+- `ProfessionsMixin:OnHide` appelle `CraftingPage:Reset()`. À la réouverture,
+  `Init` sélectionne `FindFirstRecipe`, c'est-à-dire le premier favori, ou à
+  défaut la première recette.
+- Ni la 1.5.3 ni la 1.6.0-beta ne restaurent la sélection. La restauration CAB
+  (1.3.2 à 1.5.0) a été retirée en 1.5.1 pour cause de taint (`Sidebar.lua:37-38`).
+- Seule la fiche des recettes non apprises, propre à la 1.6.0, se ferme
+  désormais à la fermeture de la fenêtre.
+
+Les deux corrections possibles ont été jugées trop coûteuses pour un confort :
+- restaurer la recette apprise, avec un risque de taint ;
+- garder la fiche non apprise, qui ferait se comporter différemment les deux
+  modes à la réouverture.
+
+Le comportement de la 1.6.0-beta reste donc tel quel.
