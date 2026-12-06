@@ -4,6 +4,8 @@
 !/.gitattributes
 !/README.md
 !/CraftAutoBuy/
+# Audit material for the 1.6.0-alpha branch; can be dropped before release.
+!/audit/
 
 # Version the build watcher with its pinned recipe-index generator.
 !/scripts/

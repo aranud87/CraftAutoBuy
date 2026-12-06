@@ -584,8 +584,9 @@ end
 -- is false missed some records and should be read again shortly.
 -- Root categories named "SEASON OF DISCOVERY" in TradeSkillCategory of
 -- Forever 1.60.1.71309 (one per profession: 171, 164, 185, 333, 202, 165, 197).
--- The client still lists their 287 Classic Season of Discovery recipes as
--- unlearned, but Forever does not offer them.
+-- The client still lists their Classic Season of Discovery recipes (287
+-- SkillLineAbility rows, 286 distinct spells) as unlearned, but Forever does
+-- not offer them.
 local SEASON_CATEGORIES = {
     [2592] = true, [2593] = true, [2594] = true, [2595] = true, [2596] = true, [2597] = true, [2598] = true,
 }
@@ -701,7 +702,8 @@ function API.ReadUnlearnedRecipes(childKey)
     return result
 end
 
--- Tooltip details, read on hover only.
+-- Details for the tooltip and the recipe sheet, read when a recipe is hovered
+-- or clicked and cached per profession by NativeRecipeFilter.
 function API.ReadUnlearnedRecipeDetails(recipeID)
     local details = {reagents = {}}
     if not positiveInteger(recipeID) or not C_TradeSkillUI then return details end
