@@ -474,14 +474,29 @@ for _, line in ipairs(Filter.DebugLines()) do if line == L.DEBUG_NATIVE_RECIPES_
 check(partialLine, "debug flags a partial read")
 H.unreadable = nil
 
--- Error containment
-local getText = list.SearchBox.GetText
-list.SearchBox.GetText = function() error("boom") end
-Filter.SetMode("learned"); Filter.SetMode("unlearned"); H.frames(3)
-check(H.errors and #H.errors == 1, "error reported once: " .. table.concat(H.errors or {}, " / "))
-check(not overlay:IsShown(), "error: feature hidden")
-list.SearchBox.GetText = getText
-check(not sheet:IsShown(), "error: sheet hidden too")
+-- Error containment. The first error turns the feature off for the session,
+-- so the menu variant runs in a second process (see the end of this file).
+if arg[2] == "menu-error" then
+    -- An error while building the menu entries also hides the panel at once.
+    local createRadio = MenuUtil.CreateRadio
+    MenuUtil.CreateRadio = function() error("menu boom") end
+    check(overlay:IsShown(), "menu error: panel shown before")
+    H.openMenu(list.FilterDropdown)
+    check(H.errors and #H.errors == 1 and not overlay:IsShown() and not sheet:IsShown(),
+        "menu error: reported once, panel and sheet hidden")
+    MenuUtil.CreateRadio = createRadio
+else
+    local getText = list.SearchBox.GetText
+    list.SearchBox.GetText = function() error("boom") end
+    Filter.SetMode("learned"); Filter.SetMode("unlearned"); H.frames(3)
+    check(H.errors and #H.errors == 1, "error reported once: " .. table.concat(H.errors or {}, " / "))
+    check(not overlay:IsShown(), "error: feature hidden")
+    list.SearchBox.GetText = getText
+    check(not sheet:IsShown(), "error: sheet hidden too")
+    local interpreter = arg[-1] or "lua5.1"
+    local status = os.execute(string.format("%s %q %q menu-error > /dev/null 2>&1", interpreter, arg[0], dir))
+    check(status == 0 or status == true, "menu error variant passes (" .. arg[0] .. " " .. dir .. " menu-error)")
+end
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)
