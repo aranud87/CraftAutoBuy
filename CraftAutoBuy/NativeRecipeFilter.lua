@@ -23,7 +23,11 @@ local CATEGORY_TEMPLATE = "ProfessionsRecipeListCategoryTemplate"
 local BACKGROUND_ATLAS = "Professions-background-summarylist"
 local MAX_TOOLTIP_REAGENTS = 8
 local SHEET_REAGENTS = 8
-local SHEET_LEVEL = 200
+local SHEET_LEVEL = 20
+local MAX_FRAME_LEVEL = 9990
+local MAX_SCANNED_FRAMES = 3000
+local STRATA_RANK = {BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6,
+    FULLSCREEN_DIALOG = 7, TOOLTIP = 8}
 local QUESTION_ICON = 134400
 local DEBUG_SAMPLE = 5
 
@@ -734,6 +738,71 @@ local function reagentSources(itemID)
     return (nativeUI.FormatSources(bank, vendor, true):gsub("\n", "   "))
 end
 
+local function frameMethod(frame, method)
+    local func = frame[method]
+    if type(func) ~= "function" then return nil end
+    local ok, value = pcall(func, frame)
+    if ok and not secret(value) then return value end
+end
+
+-- The sheet must hide everything drawn over the schematic: Blizzard's frames
+-- and those other add-ons parent to the page (price or profit lines, for
+-- example), whatever their layer. This only reads strata, levels and
+-- children; nothing is measured. Frames far from the schematic are skipped.
+local function coverLayer()
+    local strata = frameMethod(page, "GetFrameStrata") or "MEDIUM"
+    local rank, level = STRATA_RANK[strata] or STRATA_RANK.MEDIUM, frameMethod(page, "GetFrameLevel") or 0
+    local skip = {[sheet] = true}
+    for _, key in ipairs({"RecipeList", "RankBar", "CraftingOutputLog", "MinimizedSearchResults",
+        "MinimizedSearchBox", "GuildFrame"}) do
+        if page[key] then skip[page[key]] = true end
+    end
+    local visited, seen = 0, {[page] = true}
+    local function consider(frame)
+        if skip[frame] or seen[frame] or visited >= MAX_SCANNED_FRAMES then return end
+        visited, seen[frame] = visited + 1, true
+        if frameMethod(frame, "IsShown") ~= true then return end
+        local frameStrata, frameLevel = frameMethod(frame, "GetFrameStrata"), frameMethod(frame, "GetFrameLevel")
+        local frameRank = type(frameStrata) == "string" and STRATA_RANK[frameStrata]
+        if frameRank and type(frameLevel) == "number"
+            and (frameRank > rank or (frameRank == rank and frameLevel > level)) then
+            strata, rank, level = frameStrata, frameRank, frameLevel
+        end
+        if type(frame.GetChildren) == "function" then
+            local ok, children = pcall(function() return {frame:GetChildren()} end)
+            if ok then for _, child in ipairs(children) do consider(child) end end
+        end
+    end
+    local ok, children = pcall(function() return {page:GetChildren()} end)
+    if ok then for _, child in ipairs(children) do consider(child) end end
+    -- Frames other add-ons attach to the window itself. Blizzard's own children
+    -- of the window (pages, tabs, border) are all stored under a key.
+    local window = frameMethod(page, "GetParent")
+    if type(window) == "table" then
+        local known = {}
+        for _, value in pairs(window) do if type(value) == "table" then known[value] = true end end
+        ok, children = pcall(function() return {window:GetChildren()} end)
+        if ok then
+            for _, child in ipairs(children) do if not known[child] then consider(child) end end
+        end
+    end
+    -- And add-on frames parented elsewhere but anchored to the page or the schematic.
+    if UIParent and type(UIParent.GetChildren) == "function" then
+        ok, children = pcall(function() return {UIParent:GetChildren()} end)
+        for _, child in ipairs(ok and children or {}) do
+            if not seen[child] and child ~= window and frameMethod(child, "IsShown") == true
+                and type(child.GetNumPoints) == "function" then
+                local count = frameMethod(child, "GetNumPoints") or 0
+                for index = 1, math.min(count, 8) do
+                    local pointOK, _, relative = pcall(child.GetPoint, child, index)
+                    if pointOK and seen[relative] then consider(child); break end
+                end
+            end
+        end
+    end
+    return strata, math.min(level + SHEET_LEVEL, MAX_FRAME_LEVEL)
+end
+
 local function renderSheet(childKey)
     if not sheet then return end
     local record = selectedID and cache and cache.key == childKey and cache.byID[selectedID]
@@ -743,9 +812,15 @@ local function renderSheet(childKey)
         return
     end
     local parts, info = sheetParts, recipeDetails(record.recipeID)
-    local level = page:GetFrameLevel() + SHEET_LEVEL
+    -- A failed scan must not turn the whole feature off: fall back to the page.
+    local scanned, strata, level = pcall(coverLayer)
+    if not scanned then strata, level = page:GetFrameStrata(), page:GetFrameLevel() + SHEET_LEVEL end
+    sheet:SetFrameStrata(strata)
     sheet:SetFrameLevel(level)
-    for _, frame in ipairs(parts.frames) do frame:SetFrameLevel(level + 2) end
+    for _, frame in ipairs(parts.frames) do
+        frame:SetFrameStrata(strata)
+        frame:SetFrameLevel(level + 2)
+    end
 
     local atlas
     local background = page.SchematicForm.Background
