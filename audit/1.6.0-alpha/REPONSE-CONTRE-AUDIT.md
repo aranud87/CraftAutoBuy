@@ -1,0 +1,147 @@
+# Réponse au contre-audit Codex de 039db58
+
+Le contre-audit est dans `contre-audit-codex-039db58.md`. Ce document reprend
+chaque constat et indique, pour chacun :
+- ce qui a changé, ou la décision prise ;
+- où se trouve le changement ;
+- le test du banc qui le reproduit.
+
+`RAPPORT.md` reste la description de `039db58`, la version que Codex a
+auditée : ses numéros de ligne renvoient à ce commit. Ici, les numéros de ligne
+renvoient au commit de ce document.
+
+| Commit | Contenu |
+| --- | --- |
+| `69e8aa9` | Corrections du contre-audit. |
+| `aae0c1d` | Test : une erreur dans le menu masque le panneau (2e processus du banc). |
+| `57aa9ff` | Résultats des contrôles Python de Codex (`controles-python/`). |
+| (ce commit) | Corrections issues de la revue de `69e8aa9`, et ce document. |
+
+Le banc de test (`lua5.1 audit/1.6.0-alpha/harness/run.lua CraftAutoBuy`)
+passe de 89 à 119 vérifications. Il lance aussi la variante `menu-error` dans
+un second processus. Chaque scénario du contre-audit y est reproduit. Les tests
+qu'il ajoute échouent sur `039db58` et passent maintenant. Les tests ajoutés
+après la revue (section 3) échouent aussi sur `57aa9ff`.
+
+## 1. Constats de priorité haute
+
+### 1.1 Une lecture partielle restait définitive (corrigé)
+
+- **Relectures** (`ensureData`, `NativeRecipeFilter.lua:204`) :
+  - une lecture incomplète est refaite après 0,2 / 0,5 / 1 s (8 fois) ;
+  - puis toutes les 5 s pendant deux minutes ;
+  - puis toutes les 30 s ;
+  - seulement tant que le panneau est affiché.
+- **Nouveau cycle immédiat** (`kickReread`) : une mise à jour de la liste
+  (TRADE_SKILL_LIST_UPDATE) ou un retour sur Non apprises (`SetMode`) en
+  relance un.
+- **Affichage** : pendant ce temps, le panneau affiche
+  `NATIVE_RECIPES_PARTIAL` (« Le jeu n'a pas encore fourni toutes les
+  recettes : CAB continue la lecture. »). Si rien n'a pu être lu, il affiche
+  « Chargement… », jamais « aucune recette ».
+- **Reconstruction** : une relecture qui donne le même contenu ne reconstruit
+  pas la liste (`contentSignature`).
+- **Tests** :
+  - « partial read: … » (7 vérifications) : mise à jour de la liste, relecture
+    tardive sans événement, aller-retour Apprises → Non apprises ;
+  - « all records unreadable » ;
+  - « slow retries find a recipe after two minutes ».
+
+### 1.2 Une fiche vide au premier survol le restait (corrigé)
+
+- **API** : `API.ReadUnlearnedRecipeDetails` marque `complete` seulement
+  quand le client a fourni un schéma (`API.lua:744`).
+- **Cache** : `recipeDetails` (`NativeRecipeFilter.lua:384`) ne garde que les
+  lectures complètes.
+- **Relance** : une fiche affichée sans schéma redemande une seconde plus tard
+  (`retryDetailsLater`).
+- **Tests** : « sheet without schematic: … » (2 vérifications).
+
+## 2. Constats de priorité moyenne
+
+| Constat | Réponse | Test |
+| --- | --- | --- |
+| Manette pendant le combat | `Sidebar.lua:254` : le rappel de transition d'InputUtil appelle `NativeRecipeFilter.Refresh()` tout de suite, en combat aussi. Seuls des cadres CAB sont touchés. Un menu ouvert sans entrées, en mode manette ou sur une source externe, programme aussi un rendu (`modifyMenu`). | « gamepad: menu, panel and sheet agree ». Le chemin Sidebar n'est pas chargé par le banc. |
+| Changement de métier en cours | `renderSheet(childKey, source)` (l.881) : la fiche reste masquée tant que la source n'est pas `own`. Elle se ferme si la recette n'existe pas dans le nouveau métier. | « source changing: sheet hidden ». En jeu, un changement de source remet aussi à zéro la sélection native, ce qui ferme la fiche. |
+| Compteur en mode Apprises | `radioLabel` (l.1231) applique `refreshRecords` avant de compter, si une mise à jour de la liste est arrivée depuis la lecture. | « learned mode: count after a spellbook change » |
+| Gain de compétence | `refreshRecords` (l.159) relit à chaque mise à jour de la liste l'état qui change avec le niveau : gain de compétence, difficulté relative, désactivation et sa raison. Il retire les recettes apprises entre-temps (drapeau ou grimoire), via la nouvelle fonction `API.ReadUnlearnedRecipeState` (`API.lua:719`). | « skill-up filter follows a list update » |
+| Recherche agrandie en Apprises | `NativeSearchViewport.lua:174-200` : en quittant la vue agrandie parce que le panneau la couvre, elle note sa position. Au retour, avec la même recherche et le même métier, elle la reprend. Sinon rien ne change par rapport à la 1.5.3. | Non couvert : le banc ne charge pas ce fichier. À vérifier en jeu. |
+| Sélection et recherche (0/5 à gauche, fiche à droite) | **Décision : conservé.** La fiche native garde aussi la recette sélectionnée quand la recherche la masque (`Init` reprend la recette du schéma). | — |
+
+**Suivi de la sélection.** Le hook `SelectRecipe` (l.1394) ferme maintenant
+la fiche à chaque appel. Blizzard n'appelle cette méthode que pour une
+nouvelle sélection :
+- la liste ne déclenche OnRecipeSelected que si la recette change
+  (`Blizzard_ProfessionsRecipeList.lua:145-153`) ;
+- les autres appels sont des sélections explicites : suivi des objectifs,
+  notification de nouvelle recette.
+
+Le cas où la fiche s'ouvre avant toute sélection observée n'existe donc plus.
+Test : « native selection closes the sheet ».
+
+## 3. Autres constats
+
+| Constat | Réponse |
+| --- | --- |
+| Catégorie indisponible au premier scan | Le résultat est marqué `categoriesPending` (`API.lua:673`, `701`) et relu, au lieu de rester « Sans catégorie ». Il n'y a pas de note « incomplet » : les recettes, elles, sont toutes listées. |
+| Échec de chargement d'un nom | SPELL_DATA_LOAD_RESULT ne retire l'identifiant en attente qu'en cas de succès. `namesPending` déclenche les relectures. Test : « name arrives after a failed load ». |
+| Infobulle étrangère masquée par l'en-tête | `SetTooltipText(nil)` n'est plus appelé : le mixin `ListHeaderMixin` masque alors la bulle sans vérifier son propriétaire. |
+| Erreur dans la création des radios | `failed`, puis `hideFeature()` tout de suite. Test : variante `menu-error`. |
+| Coût de `coverLayer` | Le parcours des enfants de `UIParent` est plafonné à 3000. Les données d'objet ne relancent un rendu de la fiche que pour ses propres objets (`showsItem`, l.1307). Le parcours reste fait à chaque rendu de la fiche ouverte. |
+| Strate HIGH devant une autre fenêtre | **Conservé** pour couvrir un addon en HIGH ou DIALOG. Après la revue, les strates FULLSCREEN et au-dessus (bulles, menus) ne sont plus jamais suivies (l.823). |
+| Emplacement Basic avec `required == false` | Exclu (`API.lua:761`). Un emplacement obligatoire à plusieurs objets possibles affiche toujours son premier objet : c'est une limite connue. |
+| Quantité en sac illisible présentée comme 0 | Affichée « ? » (`bagCountText`). Test : « unreadable bag count shown as ? ». |
+| Setter de bulle qui renvoie false | `tooltipSet(owner, …)` (l.396) se repose sur la valeur de retour. Après la revue, il reprend le propriétaire de la bulle avant le repli, sinon la bulle de repli n'était jamais affichée. Tests : « failed result tooltip … », « failed item tooltip … ». |
+| Reconstruction de bulle qui efface les lignes CAB | Après la revue, les lignes et l'icône de la fiche ont un `UpdateTooltip` (l.518, l.736). `GameTooltip_OnUpdate` l'appelle au lieu de sa propre reconstruction ; c'est le schéma de Blizzard. Test : « UpdateTooltip redraws CAB lines ». |
+| `/cab debug` | « Apprises » ne compte que la ligne de métier ouverte. Les exemples portent leur identifiant de recette. Une lecture partielle a sa ligne (`DEBUG_NATIVE_RECIPES_PARTIAL`). « Affichées » compte toujours les recettes après filtres. |
+| Recherche : racines natives conservées en recherche | Limite documentée, inchangée. |
+| Clés de langue lues par indirection | `radioHelp` lit les deux aides directement. Les 9 échecs Python sont résolus : 47 tests OK sur `aae0c1d` (`controles-python/`). |
+| Liste des 28 remarques de vérification du rapport | Jointe : `reviews/round3-report-verification.json`. |
+
+Deux nouvelles clés existent dans les 12 langues : `NATIVE_RECIPES_PARTIAL`
+et `DEBUG_NATIVE_RECIPES_PARTIAL`.
+
+## 4. Revue des corrections
+
+Une revue adversariale de `69e8aa9` a vérifié que chaque constat est
+réellement corrigé et cherché des régressions : 4 angles, puis des
+vérificateurs chargés de réfuter. Résultat brut :
+`reviews/round4-counter-audit-fixes.json`.
+
+**Confirmés et corrigés dans ce commit :**
+1. **Bulles reconstruites par le client** (TOOLTIP_DATA_UPDATE) : la
+   relecture sur GET_ITEM_INFO_RECEIVED ne suffisait pas. Corrigé avec
+   `UpdateTooltip` (voir la section 3).
+2. **Repli d'une bulle jamais affiché** : un setter qui échoue masque la
+   bulle et lui retire son propriétaire. Corrigé avec `tooltipSet(owner, …)`.
+3. **Strate d'une bulle reprise par la fiche** : une bulle ancrée à un cadre
+   de la page faisait passer la fiche en TOOLTIP. Corrigé : FULLSCREEN et
+   au-dessus ne sont plus suivis.
+4. **GET_ITEM_INFO_RECEIVED non filtré** : chaque objet reçu relançait un
+   rendu, et un parcours `coverLayer` si la fiche était ouverte. Corrigé :
+   seuls les objets de la fiche comptent.
+
+**Rejetés :**
+- Plafond des relectures à 2 minutes alors que la note dit « CAB continue la
+  lecture ». Rejeté comme voulu, mais corrigé quand même : relecture toutes les
+  30 s ensuite, la note reste donc vraie.
+- Champs absents de `contentSignature` : déclencheur absent de ce client.
+- Fermeture de la fiche quand Blizzard resélectionne après un changement de
+  source : comportement voulu.
+- Course des bulles sur l'objet : couverte de toute façon par `UpdateTooltip`.
+
+## 5. Encore ouvert
+
+- **Spécification Lua locale de la 1.5.3** (64/65) : elle n'accepte pas le
+  suffixe `-alpha`. Elle est hors dépôt et à adapter de ton côté.
+- **Validation en jeu de la version finale**, en particulier :
+  - `/cab debug` sur 2 ou 3 métiers ;
+  - un journal de taint pendant une fabrication, après avoir utilisé Non
+    apprises et la fiche ;
+  - la position de la recherche agrandie ;
+  - la manette en combat ;
+  - la fluidité en Forge ou en Travail du cuir.
+- **Recettes de l'époque de la Saison de la découverte dans des catégories
+  ordinaires** (`RAPPORT.md`, 9.3 et 9.4). Codex confirme que 18630 et 470349
+  ont le même nom français. L'obtention de 470349 sur Forever reste à établir
+  (commande `/run` fournie dans le contre-audit).

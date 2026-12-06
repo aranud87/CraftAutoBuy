@@ -191,7 +191,12 @@ function GameTooltip:IsOwned(o) return self.owner == o end
 function GameTooltip:AddLine(t) table.insert(self.lines, t) end
 function GameTooltip:SetText(t) self.lines = {t} end
 function GameTooltip:NumLines() return #self.lines end
-function GameTooltip:SetRecipeResultItem(id) table.insert(self.lines, "item for " .. id) end
+-- With H.tooltipFails, a setter behaves like the client's data handler with
+-- nothing to show: it hides the tooltip (clearing its owner) and returns false.
+function GameTooltip:SetRecipeResultItem(id)
+    if H.tooltipFails then self:Hide(); self.lines = {}; return false end
+    table.insert(self.lines, "item for " .. id); return true
+end
 function GameTooltip:SetSpellByID(id) table.insert(self.lines, "spell " .. id) end
 function GameTooltip:Show() self.shown = true end
 function GameTooltip:Hide() self.shown = false; self.owner = nil end
@@ -263,7 +268,10 @@ C_Item = {
     GetItemCount = function(id, includeBank) return (H.bags[id] or 0) + (includeBank and H.bank[id] or 0) end,
 }
 ITEM_QUALITY_COLORS = {[1] = {r = 1, g = 1, b = 1}}
-function GameTooltip:SetItemByID(id) table.insert(self.lines, "item " .. id) end
+function GameTooltip:SetItemByID(id)
+    if H.tooltipFails then self:Hide(); self.lines = {}; return false end
+    table.insert(self.lines, "item " .. id); return true
+end
 
 -- The native professions page
 local function makePage()

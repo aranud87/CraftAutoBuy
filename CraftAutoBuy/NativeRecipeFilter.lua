@@ -21,7 +21,8 @@ local DEFAULT_MODE = "learned"
 local RETRY_DELAYS = {.2, .5, 1, 1, 1, 1, 1, 1}
 -- After those, an incomplete read is tried again at this pace while shown.
 local LATE_RETRY_DELAY = 5
-local LATE_RETRIES = 24 -- two minutes; then a list update or reopening the panel starts again
+local LATE_RETRIES = 24 -- two minutes at LATE_RETRY_DELAY, then every SLOW_RETRY_DELAY
+local SLOW_RETRY_DELAY = 30
 local DETAIL_RETRY_DELAY = 1
 local CATEGORY_TEMPLATE = "ProfessionsRecipeListCategoryTemplate"
 local BACKGROUND_ATLAS = "Professions-background-summarylist"
@@ -210,7 +211,7 @@ local function ensureData(childKey)
         recheckSpells = false
         refreshRecords()
     end
-    if not needsReread() or retryAt or attempts > #RETRY_DELAYS + LATE_RETRIES then return end
+    if not needsReread() or retryAt then return end
     attempts = attempts + 1
     local result = ns.API.ReadUnlearnedRecipes(childKey)
     if result then
@@ -221,9 +222,12 @@ local function ensureData(childKey)
         result.version = same and cache.version or ((cache and cache.version or 0) + 1)
         cache, recheckSpells = result, false
     end
-    -- Keep trying while the list is shown: the client can answer late.
-    if needsReread() and attempts <= #RETRY_DELAYS + LATE_RETRIES then
-        retryAt = now() + (RETRY_DELAYS[attempts] or LATE_RETRY_DELAY)
+    -- Keep trying while the list is shown, more slowly over time: the client
+    -- can answer late. Nothing is read while the panel is hidden.
+    if needsReread() then
+        local delay = RETRY_DELAYS[attempts]
+            or (attempts <= #RETRY_DELAYS + LATE_RETRIES and LATE_RETRY_DELAY or SLOW_RETRY_DELAY)
+        retryAt = now() + delay
         wakeDriver()
     end
 end
@@ -386,12 +390,17 @@ local function recipeDetails(recipeID)
     return info
 end
 
--- Tooltip setters return false when the client has nothing to show yet.
-local function tooltipSet(method, ...)
+-- Tooltip setters return false when the client has nothing to show yet; the
+-- data handler then hides the tooltip, which clears its owner. Own it again
+-- for the fallback, as Blizzard's ItemUtil.DisplayEquipSlotTooltip does.
+local function tooltipSet(owner, method, ...)
     local setter = GameTooltip[method]
-    if type(setter) ~= "function" then return false end
-    local ok, result = pcall(setter, GameTooltip, ...)
-    return ok and result ~= false and GameTooltip:NumLines() > 0
+    if type(setter) == "function" then
+        local ok, result = pcall(setter, GameTooltip, ...)
+        if ok and result ~= false and GameTooltip:NumLines() > 0 then return true end
+    end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    return false
 end
 
 local function showRecipeTooltip(row)
@@ -400,8 +409,8 @@ local function showRecipeTooltip(row)
     tooltipRow = row
     local info = recipeDetails(record.recipeID)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    local shown = info.outputItemID ~= nil and tooltipSet("SetRecipeResultItem", record.recipeID)
-    if not shown then shown = tooltipSet("SetSpellByID", record.recipeID) end
+    local shown = info.outputItemID ~= nil and tooltipSet(row, "SetRecipeResultItem", record.recipeID)
+    if not shown then shown = tooltipSet(row, "SetSpellByID", record.recipeID) end
     if not shown then
         GameTooltip:SetText(record.name, colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1))
     end
@@ -503,6 +512,10 @@ local function buildRow(row)
     if not pcall(hover.SetAtlas, hover, "Professions_Recipe_Hover", true) then hover:SetAllPoints(row) end
     hover:SetAlpha(.5)
     hover:SetPoint("CENTER", row, "CENTER", 0, -1)
+    -- GameTooltip_OnUpdate calls the owner's UpdateTooltip instead of its own
+    -- data refresh, whose rebuild would drop CAB's lines (Blizzard's pattern,
+    -- e.g. Blizzard_ProfessionsBook.lua). Never after the feature turned off.
+    row.UpdateTooltip = function(self) if not failed then showRecipeTooltip(self) end end
     row:SetScript("OnEnter", onRowEnter)
     row:SetScript("OnLeave", onRowLeave)
     row:SetScript("OnClick", onRowClick)
@@ -630,7 +643,7 @@ end
 local function showItemTooltip(frame)
     if not frame.itemID or not GameTooltip then return end
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
-    if not tooltipSet("SetItemByID", frame.itemID) then GameTooltip:SetText(ns.ItemName(frame.itemID)) end
+    if not tooltipSet(frame, "SetItemByID", frame.itemID) then GameTooltip:SetText(ns.ItemName(frame.itemID)) end
     GameTooltip:Show()
 end
 
@@ -638,7 +651,7 @@ local function showResultTooltip(frame)
     local recipeID = selectedID
     if not recipeID or not GameTooltip then return end
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
-    local shown = tooltipSet("SetRecipeResultItem", recipeID) or tooltipSet("SetSpellByID", recipeID)
+    local shown = tooltipSet(frame, "SetRecipeResultItem", recipeID) or tooltipSet(frame, "SetSpellByID", recipeID)
     if not shown then
         local record = cache and cache.byID[recipeID]
         GameTooltip:SetText(record and record.name or "", colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1))
@@ -720,6 +733,7 @@ local function buildSheet()
     local icon = iconButton:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints(iconButton)
     iconButton.Icon = icon
+    iconButton.UpdateTooltip = function(self) if not failed then showResultTooltip(self) end end
     iconButton:SetScript("OnEnter", showResultTooltip)
     iconButton:SetScript("OnLeave", hideOwnedTooltip)
     iconButton:SetScript("OnClick", function() if linking() then linkRecipe(selectedID) end end)
@@ -805,7 +819,8 @@ local function coverLayer()
         if frameMethod(frame, "IsShown") ~= true then return end
         local frameStrata, frameLevel = frameMethod(frame, "GetFrameStrata"), frameMethod(frame, "GetFrameLevel")
         local frameRank = type(frameStrata) == "string" and STRATA_RANK[frameStrata]
-        if frameRank and type(frameLevel) == "number"
+        -- Tooltips and menus (FULLSCREEN and above) come and go: never follow them.
+        if frameRank and frameRank < STRATA_RANK.FULLSCREEN and type(frameLevel) == "number"
             and (frameRank > rank or (frameRank == rank and frameLevel > level)) then
             strata, rank, level = frameStrata, frameRank, frameLevel
         end
@@ -1287,6 +1302,17 @@ local EVENTS = {
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
 }
 
+-- Whether an arriving item is one the sheet shows for this recipe. Without a
+-- complete schematic yet, any arrival may help: read again.
+local function showsItem(recipeID, itemID)
+    local info = recipeID and details[recipeID]
+    if not info or itemID == nil or info.outputItemID == itemID then return true end
+    for _, reagent in ipairs(info.reagents) do
+        if reagent.itemID == itemID then return true end
+    end
+    return false
+end
+
 local function onEvent(_, event, ...)
     if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
         local source, functionName = ...
@@ -1295,12 +1321,16 @@ local function onEvent(_, event, ...)
                 Filter.GetMode())
         end
         return
-    elseif event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" then
-        -- Counts, names and icons on the open sheet. An item tooltip rebuilt
-        -- by the client loses CAB's lines: show the hovered row's again.
-        local hovered = event == "GET_ITEM_INFO_RECEIVED" and tooltipRow ~= nil
-        if hovered then refreshTooltip = true end
-        if hovered or (sheet and sheet:IsShown()) then schedule() end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        -- Counts on the open sheet.
+        if sheet and sheet:IsShown() then schedule() end
+        return
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        -- Names and icons of the items the open sheet shows. Hovered rows
+        -- redraw themselves through UpdateTooltip.
+        local itemID = ...
+        if secret(itemID) then itemID = nil end
+        if sheet and sheet:IsShown() and showsItem(selectedID, itemID) then schedule() end
         return
     elseif event == "SPELL_DATA_LOAD_RESULT" then
         local spellID, success = ...

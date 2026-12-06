@@ -464,6 +464,53 @@ H.spellNames[123] = "Potion nommee"
 fire("SPELL_DATA_LOAD_RESULT", 123, true); H.frames(2)
 check(rowFor(123).Label:GetText() == "Potion nommee", "name arrives after a failed load")
 
+-- 9. Review of 69e8aa9: tooltips, layers, item events, slow retries.
+-- A setter with nothing to show hides the tooltip; the fallback owns it again.
+H.tooltipFails = true
+local tipRow = rowFor(120)
+tipRow.scripts.OnEnter(tipRow)
+check(GameTooltip.owner == tipRow and GameTooltip.shown and table.concat(GameTooltip.lines, "|"):find(L.NATIVE_RECIPES_TOOLTIP_TITLE, 1, true),
+    "failed result tooltip: spell fallback shown with CAB lines")
+tipRow.scripts.OnLeave(tipRow)
+H.tooltipFails = false
+-- A rebuilt tooltip gets CAB's lines back through UpdateTooltip.
+tipRow.scripts.OnEnter(tipRow)
+GameTooltip.lines = {"item for 120"}
+tipRow:UpdateTooltip()
+check(table.concat(GameTooltip.lines, "|"):find(L.NATIVE_RECIPES_TOOLTIP_TITLE, 1, true) ~= nil, "UpdateTooltip redraws CAB lines")
+tipRow.scripts.OnLeave(tipRow)
+-- A sheet reagent whose item tooltip fails still shows its name.
+tipRow.scripts.OnClick(tipRow); H.frames(2)
+local reagentRow
+for _, child in ipairs(sheet.children) do if child.itemID == 2589 then reagentRow = child end end
+H.tooltipFails = true
+reagentRow.scripts.OnEnter(reagentRow)
+check(GameTooltip.owner == reagentRow and GameTooltip.lines[1] == "Item2589", "failed item tooltip: name fallback shown")
+reagentRow.scripts.OnLeave(reagentRow)
+H.tooltipFails = false
+-- Tooltips and menus never set the sheet's layer.
+local passing = CreateFrame("Frame", nil, page); passing:SetFrameStrata("TOOLTIP")
+Filter.RefreshSheet(); H.frames(2)
+check(sheet:GetFrameStrata() == "MEDIUM", "a tooltip strata is not followed")
+passing:Hide()
+-- Item data for items the sheet does not show schedules nothing.
+H.frames(2)
+local queued = #H.timers
+fire("GET_ITEM_INFO_RECEIVED", 999999)
+check(#H.timers == queued, "unrelated item data: no render")
+fire("GET_ITEM_INFO_RECEIVED", 2589)
+check(#H.timers == queued + 1, "a reagent's item data: one render")
+H.frames(2)
+-- After the two-minute retries, reads continue every 30 s while shown.
+H.recipes[124] = {name = "Elixir patient", learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+H.unreadable = {[124] = true}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+for _ = 1, 9 do wait(1.1) end
+for _ = 1, 25 do wait(5.1) end
+H.unreadable = nil
+wait(30.1)
+check(rowFor(124) ~= nil, "slow retries find a recipe after two minutes")
+
 -- 8. /cab debug: recipe IDs in the sample, partial reads flagged.
 local sampleLine
 for _, line in ipairs(Filter.DebugLines()) do if line:find("%(%d+%)") then sampleLine = line end end

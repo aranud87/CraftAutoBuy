@@ -1,5 +1,10 @@
 # CraftAutoBuy 1.6.0-alpha — rapport pour audit
 
+> Ce rapport décrit le commit `039db58`, celui que Codex a contre-audité
+> (`contre-audit-codex-039db58.md`). Les corrections faites depuis sont
+> détaillées dans `REPONSE-CONTRE-AUDIT.md`, dont les numéros de ligne
+> renvoient aux commits suivants.
+
 Ce dossier rassemble tout ce qu'il faut pour auditer la 1.6.0-alpha sans
 accès à la session qui l'a produite : ce rapport, le banc de test, les preuves
 tirées des données du client, les observations en jeu et les résultats des
