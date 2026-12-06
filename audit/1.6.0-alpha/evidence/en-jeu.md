@@ -169,5 +169,21 @@ CraftAutoBuy : Dernière action bloquée : -.
 ```
 
 La fabrication a abouti et aucune action n'a été bloquée
-(ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN pour CraftAutoBuy). Le contenu
-de `Logs/taint.log` n'a pas été transmis.
+(ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN pour CraftAutoBuy).
+
+**Journal de taint.**
+- Le joueur a vérifié que le réglage était actif :
+  `/dump C_CVar.GetCVar("taintLog")` renvoie `"1"`.
+- Il a refait le test : Non apprises, fiche, retour en Apprises, fabrication.
+- Aucun nouveau `taint.log` n'est apparu. Le dossier `_forever_/Logs` ne
+  contient qu'un ancien `taint.log.bak` du 30 novembre.
+- Au niveau 1, WoW n'enregistre que les actions bloquées et ce qui y a mené
+  (`CVar taintLog`, warcraft.wiki.gg). Une session sans action bloquée peut
+  donc ne produire aucun fichier.
+
+Résultat retenu : test effectué sur `a182521` (addon identique à `18449a9`)
+avec `taintLog=1`. La fabrication a réussi, CAB ne signale aucune action
+bloquée, et aucun nouveau `taint.log` n'existe après le test.
+
+Remarque : un `/reload` efface la mémoire de « Dernière action bloquée » de
+`/cab debug`. Ce relevé a été fait avant tout rechargement (voir plus haut).
