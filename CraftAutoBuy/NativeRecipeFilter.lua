@@ -129,6 +129,12 @@ function Filter.Refresh()
     schedule()
 end
 
+-- Vendor and bank lines on the open sheet follow CAB's own refreshes
+-- (merchant, bank and stock changes all end in ns.Refresh).
+function Filter.RefreshSheet()
+    if sheet and sheet:IsShown() then schedule() end
+end
+
 ---------------------------------------------------------------------------
 -- Data
 ---------------------------------------------------------------------------
@@ -1166,11 +1172,24 @@ local function installHooks()
     if hooksInstalled then return end
     hooksInstalled = true
     -- Post-hooks only read and schedule (same pattern as NativeUI.lua's form hooks).
-    if type(page.Init) == "function" then hooksecurefunc(page, "Init", function() schedule() end) end
+    if type(page.Init) == "function" then
+        local lastInfo
+        hooksecurefunc(page, "Init", function(_, info)
+            -- A recipe Blizzard opens (objective tracker, OPEN_RECIPE_RESPONSE) replaces the
+            -- sheet, even when it is already the list's selection and SelectRecipe is not
+            -- called. Refresh passes the stored professionInfo again: new tables only.
+            if type(info) == "table" and info ~= lastInfo then
+                local id = info.openRecipeID
+                if selectedID and type(id) == "number" and not secret(id) then closeSheet() end
+            end
+            lastInfo = info
+            schedule()
+        end)
+    end
     if list.SearchBox and list.SearchBox.HookScript then list.SearchBox:HookScript("OnTextChanged", schedule) end
     local reset = list.FilterDropdown and list.FilterDropdown.ResetButton
     if reset and reset.HookScript then reset:HookScript("OnClick", onReset) end
-    -- A recipe Blizzard selects (a chat link, for example) replaces the sheet.
+    -- Another recipe selected by Blizzard (objective tracker, new-recipe toast) replaces the sheet.
     if type(page.SelectRecipe) == "function" then
         hooksecurefunc(page, "SelectRecipe", function(_, recipeInfo)
             local id = type(recipeInfo) == "table" and recipeInfo.recipeID

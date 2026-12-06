@@ -140,8 +140,8 @@ personnage : CAB n’ajoute pas de recettes d’une autre faction ou d’une aut
 classe tirées de son index. Le client liste encore les recettes de la Saison
 de la découverte de WoW Classic, que Forever ne propose pas : CAB les écarte. Elles sont rangées par catégorie, dans le même ordre
 que la liste native, et suivent la recherche (nom ou niveau d’objet, par
-exemple `~25`) ainsi que le filtre **Gain de compétence**. La recherche de CAB
-ne porte que sur le nom des recettes, alors que celle du jeu trouve aussi des
+exemple `~25`) ainsi que le filtre **Gain de compétence**. Pour un texte, la
+recherche de CAB ne porte que sur le nom des recettes, alors que celle du jeu trouve aussi des
 recettes dont le nom ne contient pas le texte cherché. Avec le filtre des recettes fabricables, le panneau est vide puisqu’une
 recette non apprise ne peut pas être fabriquée ; les filtres d’emplacement ne
 s’y appliquent pas.

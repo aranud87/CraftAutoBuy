@@ -345,6 +345,7 @@ function ns.Refresh()
     if ns.StockUI then ns.StockUI.Render() end
     if ns.NativeCraft then ns.NativeCraft.Refresh() end
     if ns.NativeUI then ns.NativeUI.Refresh() end
+    if ns.NativeRecipeFilter and ns.NativeRecipeFilter.RefreshSheet then ns.NativeRecipeFilter.RefreshSheet() end
     if ns.Settings then ns.Settings.Sync() end
 end
 
