@@ -540,15 +540,23 @@ for _ = 1, 9 do wait(1.1) end
 local readsBefore = reads
 for _ = 1, 5 do fire("TRADE_SKILL_LIST_UPDATE"); H.frames(3) end
 check(reads == readsBefore, "list updates with only a category pending: no full read (" .. (reads - readsBefore) .. ")")
--- A state that cannot be read on the update is read again later.
+-- A state that cannot be read on the update: on a settled cache, the record
+-- and the open sheet stay as they were, and only the state is asked again.
+H.categories[999] = {name = "Divers", uiOrder = 50}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+for _ = 1, 9 do wait(1.1) end
+local stateRow = rowFor(125)
+stateRow.scripts.OnClick(stateRow); H.frames(2)
+local countBefore, readsAtUpdate = headerCount(), reads
 H.unreadable = {[125] = true}
 H.recipes[125].canSkillUp, H.recipes[125].relativeDifficulty = true, 0
-fire("TRADE_SKILL_LIST_UPDATE"); H.frames(2)
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(1)
+check(headerCount() == countBefore and rowFor(125) ~= nil and sheet:IsShown() and reads == readsAtUpdate,
+    "failed state read on a settled cache: list, sheet and reads unchanged")
 H.unreadable = nil
-for _ = 1, 3 do wait(1.1) end
-wait(5.1)
+H.frames(3)
 H.skillup = true; Filter.Refresh(); H.frames(2)
-check(rowFor(125) ~= nil, "state read again after a failed update: skill-up recipe shown")
+check(rowFor(125) ~= nil and reads == readsAtUpdate, "the state is read again later, without a full read")
 H.skillup = false; Filter.Refresh(); H.frames(2)
 ns.API.ReadUnlearnedRecipes = readUnlearned
 -- A source text arriving after the schematic shows on the sheet.

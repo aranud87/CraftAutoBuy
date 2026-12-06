@@ -151,14 +151,16 @@ vérificateurs chargés de réfuter. Résultat brut :
 La vérification de Codex est dans `verification-codex-0aaf19a.md`. Son
 verdict : les deux défauts prioritaires sont corrigés, et la révision peut
 servir d'alpha de test. Elle laisse un cas voisin ouvert et quelques limites.
-Toutes sont traitées dans le commit qui ajoute cette section. Le banc passe de
-119 à 127 vérifications. Les nouveaux tests échouent sur `0aaf19a` et passent
-maintenant.
+Elles sont traitées dans `4455291`. La revue adversariale de ce commit
+(`reviews/round5-4455291.json`) a relevé une régression sur les états
+illisibles, corrigée dans le commit suivant. Le banc passe de 119 à 128
+vérifications. Les nouveaux tests échouent sur `0aaf19a`, celui des états
+illisibles aussi sur `4455291`, et tous passent maintenant.
 
 | Point | Réponse | Test |
 | --- | --- | --- |
 | **Recette ajoutée à `GetAllRecipeIDs` sans changement de source** (point principal) | Chaque lecture garde l'inventaire des identifiants lus (`result.inventory`). À chaque mise à jour de la liste, `refreshRecords` (`NativeRecipeFilter.lua:159`) le compare à la liste actuelle via `API.RecipeInventoryChanged` (`API.lua:721`) : un identifiant ajouté ou retiré, ou un compte différent, provoque une relecture complète immédiate. En mode Apprises, le menu n'affiche plus de compte tant que la liste n'a pas été relue. | « a recipe ID added without a source change is shown », « learned mode: no count after the list changed », « the added recipe appears when Unlearned opens » |
-| État illisible au moment de la mise à jour | `refreshRecords` marque `statePending`, ce qui programme une relecture. | « state read again after a failed update » |
+| État illisible au moment de la mise à jour | La recette garde son ancien état, et la fiche ouverte reste ouverte. Seuls les états sont redemandés plus tard (`retryStatesLater` : 0,5 s puis de plus en plus espacé, 10 fois au plus), sans relecture complète. Une première version de cette correction (`4455291`) relisait toute la liste dans la même image : la recette disparaissait et sa fiche se fermait. La revue de `4455291` l'a relevé, et c'est corrigé. | « failed state read on a settled cache: list, sheet and reads unchanged », « the state is read again later, without a full read » |
 | Texte « Où l'apprendre » arrivé après le schéma | Si une lecture complète en cache n'a pas de source, `recipeDetails` (l.394) redemande seulement le texte, à chaque survol ou rendu (`API.ReadRecipeSourceText`, `API.lua:734`). | « a late source text is shown » |
 | Coût des relectures avec une catégorie introuvable | `kickReread` (l.210) ne relance un cycle immédiat que pour des recettes manquantes ou un inventaire changé. Les noms, catégories et états en attente gardent leurs relectures minutées. Des mises à jour de liste fréquentes ne relisent donc plus tout. | « list updates with only a category pending: no full read » |
 | Bulle d'un composant restée sur « Objet 2589 » | Les lignes d'objet de la fiche (composants et objet fabriqué) ont aussi un `UpdateTooltip` (l.701). | « reagent tooltip redraws once item data exists » |

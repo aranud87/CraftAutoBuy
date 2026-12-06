@@ -156,17 +156,34 @@ end
 -- After a list update: drop the recipes now learned (flag or spellbook) and
 -- refresh what changes with the skill (skill-up colour, disabled state).
 local VOLATILE_FIELDS = {"canSkillUp", "relativeDifficulty", "disabled", "disabledReason"}
+-- States the client did not give on a list update are asked for again a
+-- little later, records kept as they were: never a full read for this.
+local STATE_RETRY_DELAYS = {.5, .5, 1, 1, 2, 2, 4, 4, 8, 8}
+local stateRetryPending, stateRetries = false, 0
+local function retryStatesLater()
+    if stateRetryPending or not C_Timer or type(C_Timer.After) ~= "function" then return end
+    stateRetries = stateRetries + 1
+    local delay = STATE_RETRY_DELAYS[stateRetries]
+    if not delay then return end
+    stateRetryPending = true
+    pcall(C_Timer.After, delay, function()
+        stateRetryPending = false
+        recheckSpells = true
+        schedule()
+    end)
+end
+
 local function refreshRecords()
     -- An ID added (or removed) without a new source: read everything again now.
     if ns.API.RecipeInventoryChanged and ns.API.RecipeInventoryChanged(cache) then
         cache.inventoryChanged, attempts, retryAt = true, 0, nil
         return
     end
-    local kept, changed = {}, false
+    local kept, changed, unanswered = {}, false, false
     for _, record in ipairs(cache.records) do
         local state = ns.API.ReadUnlearnedRecipeState and ns.API.ReadUnlearnedRecipeState(record.recipeID)
-        -- No answer now: keep the old state and read the list again later.
-        if not state then cache.statePending = true end
+        -- No answer now: keep the record and its old state, ask again later.
+        if not state then unanswered = true end
         if (state and state.learned) or ns.API.IsRecipeSpellKnown(record.recipeID) == true then
             cache.byID[record.recipeID], changed = nil, true
         else
@@ -182,11 +199,12 @@ local function refreshRecords()
         cache.records, cache.unlearned = kept, #kept
         cache.version = (cache.version or 0) + 1
     end
+    if unanswered then retryStatesLater() else stateRetries = 0 end
 end
 
 -- A partial read, or names or categories still loading: read again later.
 local function needsReread()
-    return cache == nil or not cache.complete or cache.inventoryChanged == true or cache.statePending == true
+    return cache == nil or not cache.complete or cache.inventoryChanged == true
         or cache.namesPending == true or cache.categoriesPending == true
 end
 
@@ -215,6 +233,7 @@ local function ensureData(childKey)
     local key = currentCacheKey(childKey)
     if key ~= cacheKey then
         cache, cacheKey, attempts, retryAt, details = nil, key, 0, nil, {}
+        stateRetries = 0
         recheckSpells = false
     end
     if cache and recheckSpells then
