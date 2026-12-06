@@ -136,3 +136,20 @@ Ce que montre ce relevé :
 - **« 0 affichées » :** le relevé a été fait en mode Apprises, où le panneau
   n'est pas affiché. La comparaison « non apprises » / « affichées » demande
   le mode Non apprises, sans recherche ni filtre.
+
+## 7. `/cab debug` sur 18449a9, Alchimie en mode Non apprises
+
+```
+CraftAutoBuy : Recettes non apprises : mode unlearned, état own, ligne de métier 171 ; 196 listées, 85 apprises, 96 non apprises, 96 affichées.
+CraftAutoBuy : Exclues : autre ligne de métier 0, premier rang appris 0, sort connu 0, factices 0, refonte 0, récolte 0, Saison de la découverte 15.
+CraftAutoBuy : Avec un texte de source : 0 ; types de source : nil=96.
+CraftAutoBuy : Index des recettes 71309 : 8 recettes ni connues ni listées par le jeu.
+CraftAutoBuy : Premières recettes non apprises : Breuvage de marche sur l’eau (11447), Breuvage de révélation (1250775), Breuvage de vision de rêve (11468), Breuvage des langages (2365), Don d'Arthas (11466)
+CraftAutoBuy : Dernière action bloquée : -.
+```
+
+Sans recherche ni filtre, « non apprises » et « affichées » sont égaux
+(96 / 96) : c'est le critère de vérification en jeu proposé par Codex dans
+`verification-codex-0aaf19a.md`. Le panneau montre bien tout ce que le client
+liste, après les exclusions. Aucune lecture partielle et aucune action
+bloquée.
