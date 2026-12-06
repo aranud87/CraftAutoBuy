@@ -145,3 +145,32 @@ vérificateurs chargés de réfuter. Résultat brut :
   ordinaires** (`RAPPORT.md`, 9.3 et 9.4). Codex confirme que 18630 et 470349
   ont le même nom français. L'obtention de 470349 sur Forever reste à établir
   (commande `/run` fournie dans le contre-audit).
+
+## 6. Vérification de 0aaf19a par Codex
+
+La vérification de Codex est dans `verification-codex-0aaf19a.md`. Son
+verdict : les deux défauts prioritaires sont corrigés, et la révision peut
+servir d'alpha de test. Elle laisse un cas voisin ouvert et quelques limites.
+Toutes sont traitées dans le commit qui ajoute cette section. Le banc passe de
+119 à 127 vérifications. Les nouveaux tests échouent sur `0aaf19a` et passent
+maintenant.
+
+| Point | Réponse | Test |
+| --- | --- | --- |
+| **Recette ajoutée à `GetAllRecipeIDs` sans changement de source** (point principal) | Chaque lecture garde l'inventaire des identifiants lus (`result.inventory`). À chaque mise à jour de la liste, `refreshRecords` (`NativeRecipeFilter.lua:159`) le compare à la liste actuelle via `API.RecipeInventoryChanged` (`API.lua:721`) : un identifiant ajouté ou retiré, ou un compte différent, provoque une relecture complète immédiate. En mode Apprises, le menu n'affiche plus de compte tant que la liste n'a pas été relue. | « a recipe ID added without a source change is shown », « learned mode: no count after the list changed », « the added recipe appears when Unlearned opens » |
+| État illisible au moment de la mise à jour | `refreshRecords` marque `statePending`, ce qui programme une relecture. | « state read again after a failed update » |
+| Texte « Où l'apprendre » arrivé après le schéma | Si une lecture complète en cache n'a pas de source, `recipeDetails` (l.394) redemande seulement le texte, à chaque survol ou rendu (`API.ReadRecipeSourceText`, `API.lua:734`). | « a late source text is shown » |
+| Coût des relectures avec une catégorie introuvable | `kickReread` (l.210) ne relance un cycle immédiat que pour des recettes manquantes ou un inventaire changé. Les noms, catégories et états en attente gardent leurs relectures minutées. Des mises à jour de liste fréquentes ne relisent donc plus tout. | « list updates with only a category pending: no full read » |
+| Bulle d'un composant restée sur « Objet 2589 » | Les lignes d'objet de la fiche (composants et objet fabriqué) ont aussi un `UpdateTooltip` (l.701). | « reagent tooltip redraws once item data exists » |
+| Rafraîchissement par BankTransferUI, banque ouverte | **Voulu** : ouvrir la banque change les quantités en banque de la fiche, qui est redessinée une fois via `ns.Refresh`. | — |
+| Signet de défilement repris après fermeture de la fenêtre | **Décision : remis en haut.** Le `OnHide` de la vue de recherche (`NativeSearchViewport.lua:227`) efface la position conservée. Elle ne sert plus que pour un aller-retour Apprises ↔ Non apprises, fenêtre ouverte. | Non couvert : le banc ne charge pas ce fichier. |
+| Emplacement à plusieurs composants possibles | Limite connue, inchangée : le premier objet est affiché. | — |
+| Banc sous Windows natif | Le second processus (`menu-error`) met maintenant le chemin de l'interpréteur entre guillemets et utilise `NUL` sous Windows, `/dev/null` ailleurs. | — |
+| Lien cassé vers la sortie Python brute | Le fichier porte maintenant le nom auquel renvoie l'explication de Codex (`controles-python/CraftAutoBuy-039db58-tests-python-sortie-originale.txt`). Les chemins Windows y restent expurgés, comme l'explique le LISEZMOI. | — |
+
+**Toujours ouvert :**
+- la spécification Lua locale `tests/localization_spec.lua:231`, qui refuse
+  le suffixe `-alpha` ;
+- la validation en jeu de la version finale (section 5) ;
+- l'obtention réelle de 470349 et des autres recettes de l'époque de la
+  Saison de la découverte classées ailleurs.

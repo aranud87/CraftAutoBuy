@@ -511,6 +511,63 @@ H.unreadable = nil
 wait(30.1)
 check(rowFor(124) ~= nil, "slow retries find a recipe after two minutes")
 
+-- 10. Verification of 0aaf19a.
+-- A recipe ID added to the client's list without a new source is read.
+local reads = 0
+local readUnlearned = ns.API.ReadUnlearnedRecipes
+ns.API.ReadUnlearnedRecipes = function(...) reads = reads + 1; return readUnlearned(...) end
+-- Codex's case needs a fully complete read: give category 999 a name first.
+H.categories[999] = {name = "Divers", uiOrder = 50}
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+for _ = 1, 3 do wait(1.1) end
+local shownBefore = #ns.API.ReadUnlearnedRecipes(2485).records
+H.recipes[125] = {name = "Elixir ajoute", learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(3)
+check(rowFor(125) ~= nil and headerCount() == L.NATIVE_RECIPES_UNLEARNED_COUNT:format(shownBefore + 1),
+    "a recipe ID added without a source change is shown: " .. headerCount())
+-- Learned mode: no stale count while the list changed.
+Filter.SetMode("learned"); H.frames(2)
+H.recipes[126] = {name = "Elixir ajoute bis", learned = false, categoryID = 11, difficulty = 1, maxTrivialLevel = 50, itemLevel = 10}
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(2)
+check(H.openMenu(list.FilterDropdown).items[3].text == L.NATIVE_RECIPES_UNLEARNED, "learned mode: no count after the list changed")
+Filter.SetMode("unlearned"); H.frames(3)
+check(rowFor(126) ~= nil, "the added recipe appears when Unlearned opens")
+-- Pending categories only: list updates do not read everything again.
+-- (Let the quick timed retries pass first: the next one is 5 s away.)
+H.categories[999] = nil
+fire("SKILL_LINES_CHANGED"); H.frames(3)
+for _ = 1, 9 do wait(1.1) end
+local readsBefore = reads
+for _ = 1, 5 do fire("TRADE_SKILL_LIST_UPDATE"); H.frames(3) end
+check(reads == readsBefore, "list updates with only a category pending: no full read (" .. (reads - readsBefore) .. ")")
+-- A state that cannot be read on the update is read again later.
+H.unreadable = {[125] = true}
+H.recipes[125].canSkillUp, H.recipes[125].relativeDifficulty = true, 0
+fire("TRADE_SKILL_LIST_UPDATE"); H.frames(2)
+H.unreadable = nil
+for _ = 1, 3 do wait(1.1) end
+wait(5.1)
+H.skillup = true; Filter.Refresh(); H.frames(2)
+check(rowFor(125) ~= nil, "state read again after a failed update: skill-up recipe shown")
+H.skillup = false; Filter.Refresh(); H.frames(2)
+ns.API.ReadUnlearnedRecipes = readUnlearned
+-- A source text arriving after the schematic shows on the sheet.
+local sourceRow = rowFor(126)
+sourceRow.scripts.OnClick(sourceRow); H.frames(2)
+check(not sheetTexts():find(L.NATIVE_RECIPES_SHEET_SOURCE, 1, true), "no source yet")
+H.recipes[126].source = "Maitre tardif"
+Filter.RefreshSheet(); H.frames(2)
+check(sheetTexts():find("Maitre tardif", 1, true) ~= nil, "a late source text is shown")
+-- A reagent tooltip that started on the fallback name redraws itself.
+local reagentLine
+for _, child in ipairs(sheet.children) do if child.itemID == 2589 then reagentLine = child end end
+H.tooltipFails = true
+reagentLine.scripts.OnEnter(reagentLine)
+H.tooltipFails = false
+reagentLine:UpdateTooltip()
+check(GameTooltip.owner == reagentLine and GameTooltip.lines[1] == "item 2589", "reagent tooltip redraws once item data exists")
+reagentLine.scripts.OnLeave(reagentLine)
+
 -- 8. /cab debug: recipe IDs in the sample, partial reads flagged.
 local sampleLine
 for _, line in ipairs(Filter.DebugLines()) do if line:find("%(%d+%)") then sampleLine = line end end
@@ -540,8 +597,12 @@ else
     check(not overlay:IsShown(), "error: feature hidden")
     list.SearchBox.GetText = getText
     check(not sheet:IsShown(), "error: sheet hidden too")
+    -- Quoted paths and the platform's null device, so this also runs on Windows.
     local interpreter = arg[-1] or "lua5.1"
-    local status = os.execute(string.format("%s %q %q menu-error > /dev/null 2>&1", interpreter, arg[0], dir))
+    local null = package.config:sub(1, 1) == "\\" and "NUL" or "/dev/null"
+    local command = string.format('%q %q %q menu-error > %s 2>&1', interpreter, arg[0], dir, null)
+    if package.config:sub(1, 1) == "\\" then command = '"' .. command .. '"' end
+    local status = os.execute(command)
     check(status == 0 or status == true, "menu error variant passes (" .. arg[0] .. " " .. dir .. " menu-error)")
 end
 

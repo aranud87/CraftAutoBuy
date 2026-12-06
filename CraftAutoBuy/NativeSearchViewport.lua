@@ -223,6 +223,8 @@ function Viewport.Install(page, active, repairLabelWidth)
         active = active, repairLabelWidth = repairLabelWidth, labelPass = 0}
     local driver = CreateFrame("Frame", nil, list)
     driver:SetScript("OnHide", function()
+        -- Closing the window ends the search position kept for the unlearned panel.
+        state.resume = nil
         if state.saved and InCombatLockdown and InCombatLockdown() then
             driver:RegisterEvent("PLAYER_REGEN_ENABLED")
         else

@@ -613,11 +613,13 @@ function API.ReadUnlearnedRecipes(childKey)
     local excluded = {otherLine = 0, firstRankLearned = 0, knownBySpellbook = 0, dummy = 0, recraft = 0, gathering = 0,
         season = 0}
     local result = {key = childKey, sourceCounter = counter, total = count, learned = 0, unlearned = 0,
-        complete = true, excluded = excluded, records = {}, byID = {}, categories = {}, pendingNames = {}}
+        complete = true, excluded = excluded, records = {}, byID = {}, categories = {}, pendingNames = {},
+        inventory = {}}
     local processed, categoryCache = {}, {}
     local checkLine = type(C_TradeSkillUI.IsRecipeInSkillLine) == "function"
     for index = 1, count do
         local recipeID = ids[index]
+        if positiveInteger(recipeID) then result.inventory[recipeID] = true end
         local info = positiveInteger(recipeID) and readRecipeInfo(recipeID)
         if not info then
             result.complete = false
@@ -712,6 +714,27 @@ function API.ReadUnlearnedRecipes(childKey)
         return nil, L.PROFESSION_CHANGED
     end
     return result
+end
+
+-- True when the client's recipe IDs are no longer those a read went through:
+-- an ID was added or removed without a new source. Reads the ID list only.
+function API.RecipeInventoryChanged(result)
+    if type(result) ~= "table" or type(result.inventory) ~= "table" or not C_TradeSkillUI then return false end
+    local ok, ids = call(C_TradeSkillUI.GetAllRecipeIDs)
+    local count = ok and arraySize(ids)
+    if not count then return false end
+    if count ~= result.total then return true end
+    for index = 1, count do
+        if not result.inventory[ids[index]] then return true end
+    end
+    return false
+end
+
+-- The source text alone, for details already cached without one.
+function API.ReadRecipeSourceText(recipeID)
+    if not positiveInteger(recipeID) or not C_TradeSkillUI then return nil end
+    local ok, text = call(C_TradeSkillUI.GetRecipeSourceText, recipeID)
+    if ok and readableName(text) then return text end
 end
 
 -- The fields of an unlearned recipe that change with the character's skill,

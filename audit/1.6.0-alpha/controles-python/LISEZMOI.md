@@ -19,12 +19,12 @@ les 9 échecs.
 ## Fichiers
 
 - `controles-langues-039db58-aae0c1d.md` : l'explication de Codex, inchangée.
-- `039db58-tests-python-sortie.txt` : la sortie brute sur `039db58`.
+- `CraftAutoBuy-039db58-tests-python-sortie-originale.txt` : la sortie brute
+  sur `039db58`, sous le nom auquel renvoie l'explication de Codex.
   - Ce dépôt est public : le dossier temporaire Windows, qui contient le nom
     du compte, est remplacé par `%TEMP%\`.
   - Ce n'est donc pas une copie octet pour octet, contrairement à ce
-    qu'indique l'explication de Codex, qui la désigne sous son nom d'origine
-    `CraftAutoBuy-039db58-tests-python-sortie-originale.txt`.
+    qu'indique l'explication de Codex.
   - sha256 de l'original non expurgé :
     `13a40203ed3f34850e067a58b3000da7806a771480c60cc4893b9c64136cb2f4`.
 

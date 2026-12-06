@@ -157,9 +157,16 @@ end
 -- refresh what changes with the skill (skill-up colour, disabled state).
 local VOLATILE_FIELDS = {"canSkillUp", "relativeDifficulty", "disabled", "disabledReason"}
 local function refreshRecords()
+    -- An ID added (or removed) without a new source: read everything again now.
+    if ns.API.RecipeInventoryChanged and ns.API.RecipeInventoryChanged(cache) then
+        cache.inventoryChanged, attempts, retryAt = true, 0, nil
+        return
+    end
     local kept, changed = {}, false
     for _, record in ipairs(cache.records) do
         local state = ns.API.ReadUnlearnedRecipeState and ns.API.ReadUnlearnedRecipeState(record.recipeID)
+        -- No answer now: keep the old state and read the list again later.
+        if not state then cache.statePending = true end
         if (state and state.learned) or ns.API.IsRecipeSpellKnown(record.recipeID) == true then
             cache.byID[record.recipeID], changed = nil, true
         else
@@ -179,7 +186,8 @@ end
 
 -- A partial read, or names or categories still loading: read again later.
 local function needsReread()
-    return cache == nil or not cache.complete or cache.namesPending == true or cache.categoriesPending == true
+    return cache == nil or not cache.complete or cache.inventoryChanged == true or cache.statePending == true
+        or cache.namesPending == true or cache.categoriesPending == true
 end
 
 -- What the list shows from a read: records and the categories they use.
@@ -197,8 +205,10 @@ local function contentSignature(result)
 end
 
 -- New evidence that the client may now answer: start a fresh retry cycle.
+-- Only for missing recipes: names, categories and states still loading keep
+-- their timed retries, so frequent list updates do not read everything again.
 local function kickReread()
-    if needsReread() then attempts, retryAt = 0, nil end
+    if cache == nil or not cache.complete or cache.inventoryChanged then attempts, retryAt = 0, nil end
 end
 
 local function ensureData(childKey)
@@ -386,6 +396,9 @@ local function recipeDetails(recipeID)
     if not info then
         info = ns.API.ReadUnlearnedRecipeDetails(recipeID)
         if info.complete then details[recipeID] = info end
+    elseif not info.sourceText and ns.API.ReadRecipeSourceText then
+        -- The source text can arrive after the schematic: ask again, cheaply.
+        info.sourceText = ns.API.ReadRecipeSourceText(recipeID)
     end
     return info
 end
@@ -684,6 +697,8 @@ local function createItemRow()
     sources:SetJustifyH("LEFT")
     sources:SetWordWrap(false)
     row.Icon, row.Name, row.Sources = icon, name, sources
+    -- Redrawn while hovered, so item data arriving late replaces the fallback name.
+    row.UpdateTooltip = function(self) if not failed then showItemTooltip(self) end end
     row:SetScript("OnEnter", showItemTooltip)
     row:SetScript("OnLeave", hideOwnedTooltip)
     return row
@@ -1238,6 +1253,8 @@ local function radioLabel(value)
             recheckSpells = false
             refreshRecords()
         end
+        -- The client's list changed since the read: no count until it is read again.
+        if cache.inventoryChanged then return L.NATIVE_RECIPES_UNLEARNED end
         return L.NATIVE_RECIPES_UNLEARNED_COUNT:format(#cache.records)
     end
     return L.NATIVE_RECIPES_UNLEARNED
