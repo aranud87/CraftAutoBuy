@@ -251,6 +251,20 @@ check(note and note.shown and box.points[1][2] == note, "slot note shown, list a
 H.slots = false; Filter.Refresh(); H.frames(2)
 check(not note.shown and box.points[1][2] == content, "slot note hidden, list back under the header")
 
+-- Closing the professions window closes the sheet, as Blizzard resets its selection.
+local closeFrame
+for _, f in ipairs(H.allFrames) do if f.events and f.events.TRADE_SKILL_CLOSE and f.scripts.OnEvent then closeFrame = f end end
+row = nil; findRow(box.dp:GetRootNode())
+row.scripts.OnClick(row); H.frames(2)
+check(sheet:IsShown() and row.Selected.shown, "sheet open before closing the window")
+closeFrame.scripts.OnEvent(closeFrame, "TRADE_SKILL_CLOSE")
+check(not sheet:IsShown() and not row.Selected.shown, "window close closes the sheet")
+closeFrame.scripts.OnEvent(closeFrame, "TRADE_SKILL_SHOW"); H.frames(3)
+check(not sheet:IsShown(), "reopening shows the native schematic")
+row = nil; findRow(box.dp:GetRootNode())
+row.scripts.OnClick(row); H.frames(2)
+check(sheet:IsShown(), "sheet available again after reopening")
+
 -- Combat: the panel is CAB's own, so switching works in combat too.
 H.combat = true
 check(sheet:IsShown(), "sheet open before leaving unlearned")

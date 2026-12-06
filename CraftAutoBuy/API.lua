@@ -585,7 +585,7 @@ end
 -- Root categories named "SEASON OF DISCOVERY" in TradeSkillCategory of
 -- Forever 1.60.1.71309 (one per profession: 171, 164, 185, 333, 202, 165, 197).
 -- The client still lists their Classic Season of Discovery recipes (287
--- SkillLineAbility rows, 286 distinct spells) as unlearned, but Forever does
+-- SkillLineAbility rows, 285 distinct spells) as unlearned, but Forever does
 -- not offer them.
 local SEASON_CATEGORIES = {
     [2592] = true, [2593] = true, [2594] = true, [2595] = true, [2596] = true, [2597] = true, [2598] = true,
@@ -668,10 +668,12 @@ function API.ReadUnlearnedRecipes(childKey)
                         local _, disabled = optionalFlag(headInfo.disabled)
                         local record = {
                             recipeID = head, name = name, searchKey = ns.Locale.SearchText(name),
-                            icon = (ordinaryNumber(headInfo.icon) or readableName(headInfo.icon)) and headInfo.icon or nil,
+                            icon = (ordinaryNumber(headInfo.icon) or readableName(headInfo.icon))
+                                and headInfo.icon or nil,
                             categoryID = category and category.id or 0,
                             difficulty = nonnegativeInteger(headInfo.difficulty) and headInfo.difficulty or 0,
-                            maxTrivialLevel = ordinaryNumber(headInfo.maxTrivialLevel) and headInfo.maxTrivialLevel or 0,
+                            maxTrivialLevel = ordinaryNumber(headInfo.maxTrivialLevel)
+                                and headInfo.maxTrivialLevel or 0,
                             itemLevel = ordinaryNumber(headInfo.itemLevel) and headInfo.itemLevel or 0,
                             relativeDifficulty = nonnegativeInteger(headInfo.relativeDifficulty)
                                 and headInfo.relativeDifficulty <= 3 and headInfo.relativeDifficulty or nil,
@@ -714,8 +716,9 @@ function API.ReadUnlearnedRecipeDetails(recipeID)
         if positiveInteger(schematic.outputItemID) then details.outputItemID = schematic.outputItemID end
         if positiveInteger(schematic.quantityMin) then
             details.outputMin = schematic.quantityMin
-            details.outputMax = positiveInteger(schematic.quantityMax) and schematic.quantityMax >= schematic.quantityMin
-                and schematic.quantityMax or schematic.quantityMin
+            local maximum = schematic.quantityMax
+            details.outputMax = positiveInteger(maximum) and maximum >= schematic.quantityMin
+                and maximum or schematic.quantityMin
         end
         -- Only required reagents with a single item are listed. This is a
         -- display aid: nothing is planned or bought from it.

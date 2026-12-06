@@ -376,7 +376,8 @@ local function showRecipeTooltip(row)
         GameTooltip:AddLine(L.NATIVE_RECIPES_REAGENTS, nr, ng, nb)
         for index = 1, math.min(#info.reagents, MAX_TOOLTIP_REAGENTS) do
             local reagent = info.reagents[index]
-            GameTooltip:AddLine(L.NATIVE_RECIPES_REAGENT_LINE:format(reagent.quantity, ns.ItemName(reagent.itemID)), hr, hg, hb)
+            local line = L.NATIVE_RECIPES_REAGENT_LINE:format(reagent.quantity, ns.ItemName(reagent.itemID))
+            GameTooltip:AddLine(line, hr, hg, hb)
         end
     end
     GameTooltip:AddLine(L.NATIVE_RECIPES_ROW_HINT, gr, gg, gb, true)
@@ -1230,6 +1231,8 @@ local function onEvent(_, event, ...)
     elseif event == "TRADE_SKILL_LIST_UPDATE" then
         recheckSpells = true
     elseif event == "TRADE_SKILL_CLOSE" then
+        -- Blizzard resets its own selection when the window closes; so does the sheet.
+        closeSheet()
         cache, cacheKey, details, retryAt = nil, nil, {}, nil
         sourceEpoch = sourceEpoch + 1
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED"
@@ -1323,7 +1326,9 @@ local function indexComparison(childKey, result)
     end
     local missing = 0
     for _, id in ipairs(ids) do
-        if not listed[id] and not result.byID[id] and ns.API.IsRecipeSpellKnown(id) == false then missing = missing + 1 end
+        if not listed[id] and not result.byID[id] and ns.API.IsRecipeSpellKnown(id) == false then
+            missing = missing + 1
+        end
     end
     return tostring(verified), missing
 end
