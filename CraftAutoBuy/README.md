@@ -146,10 +146,14 @@ recettes dont le nom ne contient pas le texte cherché. Avec le filtre des recet
 recette non apprise ne peut pas être fabriquée ; les filtres d’emplacement ne
 s’y appliquent pas.
 
-Survole une recette non apprise pour voir où l’apprendre (quand le jeu
-l’indique) et ses composants. **Maj-clic** la lie dans la discussion. Un clic
-simple ne fait rien : une recette non apprise ne peut être ni sélectionnée
-ni fabriquée, et la fiche du métier garde la dernière recette apprise choisie.
+Survole une recette non apprise pour voir l’objet fabriqué et ses composants ;
+**Maj-clic** la lie dans la discussion. Un clic affiche sa fiche à la place de
+celle du métier : l’objet fabriqué, les composants avec la quantité dans tes
+sacs, en banque et chez les marchands connus, et l’endroit où l’apprendre quand
+le jeu l’indique. Une recette non apprise ne peut pas être fabriquée : la fiche
+recouvre aussi les boutons de fabrication. Son **✕** la ferme ; elle se ferme
+aussi quand tu reviens aux recettes apprises ou quand le jeu sélectionne une
+autre recette, par exemple depuis un lien dans la discussion.
 
 Le panneau appartient à CAB : il ne modifie pas la liste de Blizzard et
 fonctionne aussi en combat. Le filtre est désactivé en mode manette et pour les

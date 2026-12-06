@@ -710,6 +710,11 @@ function API.ReadUnlearnedRecipeDetails(recipeID)
     local schematicOK, schematic = call(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if schematicOK and type(schematic) == "table" and not (issecretvalue and issecretvalue(schematic)) then
         if positiveInteger(schematic.outputItemID) then details.outputItemID = schematic.outputItemID end
+        if positiveInteger(schematic.quantityMin) then
+            details.outputMin = schematic.quantityMin
+            details.outputMax = positiveInteger(schematic.quantityMax) and schematic.quantityMax >= schematic.quantityMin
+                and schematic.quantityMax or schematic.quantityMin
+        end
         -- Only required reagents with a single item are listed. This is a
         -- display aid: nothing is planned or bought from it.
         local slots = schematic.reagentSlotSchematics

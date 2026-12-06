@@ -12,7 +12,8 @@ ns.NativeRecipeFilter = Filter
 -- Camelot/Blizzard_Professions.lua:1-25). CAB never calls a filter setter and
 -- never writes to Blizzard's list, selection or schematic. In Unlearned mode,
 -- an opaque CAB panel covers the native rows and lists the unlearned recipes;
--- nothing native changes.
+-- clicking one shows a CAB sheet over the native schematic. Nothing native
+-- changes: both only anchor to Blizzard's frames and cover them.
 
 local MODES = {learned = true, unlearned = true}
 local MODE_ORDER = {"learned", "unlearned"}
@@ -21,11 +22,15 @@ local RETRY_DELAYS = {.2, .5, 1, 1, 1, 1, 1, 1}
 local CATEGORY_TEMPLATE = "ProfessionsRecipeListCategoryTemplate"
 local BACKGROUND_ATLAS = "Professions-background-summarylist"
 local MAX_TOOLTIP_REAGENTS = 8
+local SHEET_REAGENTS = 8
+local SHEET_LEVEL = 200
+local QUESTION_ICON = 134400
 local DEBUG_SAMPLE = 5
 
 local page, list
 local overlay, overlayArt, content, header, closeButton, box, scrollBar, emptyText, noteText
 local eventFrame, driver
+local sheet, selectedID, nativeRecipeID
 local installed, hooksInstalled, failed, reported
 local scheduled, flushPending
 local cache, cacheKey, attempts, retryAt = nil, nil, 0, nil
@@ -322,15 +327,20 @@ local function colorRGB(color, r, g, b)
     return r, g, b
 end
 
+local function recipeDetails(recipeID)
+    local info = details[recipeID]
+    if not info then
+        info = ns.API.ReadUnlearnedRecipeDetails(recipeID)
+        details[recipeID] = info
+    end
+    return info
+end
+
 local function showRecipeTooltip(row)
     local record = row.record
     if not record or not GameTooltip then return end
     tooltipRow = row
-    local info = details[record.recipeID]
-    if not info then
-        info = ns.API.ReadUnlearnedRecipeDetails(record.recipeID)
-        details[record.recipeID] = info
-    end
+    local info = recipeDetails(record.recipeID)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     local shown = false
     if info.outputItemID and GameTooltip.SetRecipeResultItem then
@@ -347,11 +357,7 @@ local function showRecipeTooltip(row)
     local hr, hg, hb = colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(L.NATIVE_RECIPES_TOOLTIP_TITLE, nr, ng, nb)
-    if info.sourceText then
-        GameTooltip:AddLine(info.sourceText, hr, hg, hb, true)
-    else
-        GameTooltip:AddLine(L.NATIVE_RECIPES_SOURCE_UNKNOWN, gr, gg, gb, true)
-    end
+    if info.sourceText then GameTooltip:AddLine(info.sourceText, hr, hg, hb, true) end
     if record.disabledReason then
         local rr, rg, rb = colorRGB(RED_FONT_COLOR, 1, .1, .1)
         GameTooltip:AddLine(record.disabledReason, rr, rg, rb, true)
@@ -363,7 +369,7 @@ local function showRecipeTooltip(row)
             GameTooltip:AddLine(L.NATIVE_RECIPES_REAGENT_LINE:format(reagent.quantity, ns.ItemName(reagent.itemID)), hr, hg, hb)
         end
     end
-    GameTooltip:AddLine(L.NATIVE_RECIPES_LINK_HINT, gr, gg, gb, true)
+    GameTooltip:AddLine(L.NATIVE_RECIPES_ROW_HINT, gr, gg, gb, true)
     GameTooltip:Show()
 end
 
@@ -378,21 +384,42 @@ local function onRowLeave(row)
     if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 end
 
--- Shift-click links the recipe, like Blizzard's own link button. A plain
--- click does nothing: an unlearned recipe cannot be selected or crafted.
-local function onRowClick(row)
-    local record = row.record
-    local linking
-    if type(IsModifiedClick) == "function" then linking = IsModifiedClick("CHATLINK")
-    else linking = IsShiftKeyDown and IsShiftKeyDown() end
-    if not record or not linking or not C_TradeSkillUI then return end
-    local ok, link = pcall(C_TradeSkillUI.GetRecipeLink, record.recipeID)
+local function linking()
+    if type(IsModifiedClick) == "function" then return IsModifiedClick("CHATLINK") end
+    return IsShiftKeyDown and IsShiftKeyDown() or false
+end
+
+-- Like Blizzard's own link button.
+local function linkRecipe(recipeID)
+    if not recipeID or not C_TradeSkillUI then return end
+    local ok, link = pcall(C_TradeSkillUI.GetRecipeLink, recipeID)
     if not ok or type(link) ~= "string" or secret(link) or link == "" then return end
     if ChatFrameUtil and type(ChatFrameUtil.InsertLink) == "function" then
         pcall(ChatFrameUtil.InsertLink, link)
     elseif type(ChatEdit_InsertLink) == "function" then
         pcall(ChatEdit_InsertLink, link)
     end
+end
+
+local function updateSelectedRows()
+    if not box or type(box.ForEachFrame) ~= "function" then return end
+    box:ForEachFrame(function(frame)
+        if frame.Selected then frame.Selected:SetShown(frame.record ~= nil and frame.record.recipeID == selectedID) end
+    end)
+end
+
+local function selectRecipe(recipeID)
+    selectedID = recipeID
+    updateSelectedRows()
+    schedule()
+end
+
+-- A plain click shows the recipe sheet; Shift-click links the recipe. An
+-- unlearned recipe is never selected in Blizzard's list or schematic.
+local function onRowClick(row)
+    local record = row.record
+    if not record then return end
+    if linking() then linkRecipe(record.recipeID) else selectRecipe(record.recipeID) end
 end
 
 local function buildRow(row)
@@ -413,6 +440,11 @@ local function buildRow(row)
     lock:SetSize(16, 16)
     lock:SetPoint("RIGHT", row, "RIGHT", -1, -1)
     row.Lock = lock
+    local selected = row:CreateTexture(nil, "OVERLAY", nil, 2)
+    if not pcall(selected.SetAtlas, selected, "Professions_Recipe_Active", true) then selected:SetAllPoints(row) end
+    selected:SetPoint("CENTER", row, "CENTER", 0, -1)
+    selected:Hide()
+    row.Selected = selected
     local hover = row:CreateTexture(nil, "HIGHLIGHT")
     if not pcall(hover.SetAtlas, hover, "Professions_Recipe_Hover", true) then hover:SetAllPoints(row) end
     hover:SetAlpha(.5)
@@ -429,6 +461,7 @@ local function initRecipe(row, node)
     row.Label:SetText(record.name)
     row.Label:SetTextColor(colorRGB(DISABLED_FONT_COLOR, .5, .5, .5))
     row.Lock:SetShown(record.disabled)
+    row.Selected:SetShown(record.recipeID == selectedID)
     row.Label:SetPoint("RIGHT", row, "RIGHT", record.disabled and -21 or -4, 0)
     local atlas = not record.disabled and skillUpAtlas(record)
     if atlas and pcall(row.SkillUp.SetAtlas, row.SkillUp, atlas, true) then row.SkillUp:Show()
@@ -507,6 +540,260 @@ local function createCloseButton(parent)
     button:SetNormalTexture("Interface\\Buttons\\UI-StopButton")
     button:SetHighlightTexture("Interface\\Buttons\\UI-StopButton", "ADD")
     return button
+end
+
+---------------------------------------------------------------------------
+-- Recipe sheet: CAB's card for one unlearned recipe, over the native
+-- schematic and its Create buttons. It only anchors to Blizzard's frames.
+---------------------------------------------------------------------------
+
+local sheetParts = {}
+
+local function hideOwnedTooltip(frame)
+    if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(frame) then GameTooltip:Hide() end
+end
+
+local function itemIcon(itemID)
+    local get = C_Item and C_Item.GetItemIconByID
+    if type(get) == "function" then
+        local ok, icon = pcall(get, itemID)
+        if ok and icon ~= nil and not secret(icon) then return icon end
+    end
+    return QUESTION_ICON
+end
+
+local function itemColor(itemID)
+    local get = C_Item and C_Item.GetItemQualityByID
+    if type(get) == "function" then
+        local ok, quality = pcall(get, itemID)
+        local color = ok and type(quality) == "number" and not secret(quality)
+            and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+        if type(color) == "table" and type(color.r) == "number" then return color.r, color.g, color.b end
+    end
+    return colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1)
+end
+
+local function showItemTooltip(frame)
+    if not frame.itemID or not GameTooltip then return end
+    GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+    if not (GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, frame.itemID)) then
+        GameTooltip:SetText(ns.ItemName(frame.itemID))
+    end
+    GameTooltip:Show()
+end
+
+local function showResultTooltip(frame)
+    local recipeID = selectedID
+    if not recipeID or not GameTooltip then return end
+    GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+    local shown = GameTooltip.SetRecipeResultItem and pcall(GameTooltip.SetRecipeResultItem, GameTooltip, recipeID)
+    if not shown and GameTooltip.SetSpellByID then shown = pcall(GameTooltip.SetSpellByID, GameTooltip, recipeID) end
+    if not shown or GameTooltip:NumLines() == 0 then
+        local record = cache and cache.byID[recipeID]
+        GameTooltip:SetText(record and record.name or "", colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1))
+    end
+    GameTooltip:AddLine(L.NATIVE_RECIPES_LINK_HINT, colorRGB(GRAY_FONT_COLOR, .5, .5, .5))
+    GameTooltip:Show()
+end
+
+local function sheetText(template, wrap)
+    local text = sheet:CreateFontString(nil, "OVERLAY", template)
+    text:SetJustifyH("LEFT")
+    text:SetWordWrap(wrap == true)
+    return text
+end
+
+local function createItemRow()
+    local row = CreateFrame("Button", nil, sheet)
+    row:SetHeight(34)
+    local icon = row:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(30, 30)
+    icon:SetPoint("LEFT", row, "LEFT", 0, 0)
+    local name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    name:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, -3)
+    name:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    name:SetJustifyH("LEFT")
+    name:SetWordWrap(false)
+    local sources = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    sources:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
+    sources:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    sources:SetJustifyH("LEFT")
+    sources:SetWordWrap(false)
+    row.Icon, row.Name, row.Sources = icon, name, sources
+    row:SetScript("OnEnter", showItemTooltip)
+    row:SetScript("OnLeave", hideOwnedTooltip)
+    return row
+end
+
+local function closeSheet()
+    selectedID = nil
+    updateSelectedRows()
+    if sheet then sheet:Hide() end
+end
+
+local function buildSheet()
+    local form = page.SchematicForm
+    if not form then return end
+    sheet = CreateFrame("Frame", "CraftAutoBuyUnlearnedSheet", page)
+    sheet:Hide()
+    -- The schematic area down to the bottom of the page, Create buttons included.
+    sheet:SetPoint("TOPLEFT", form, "TOPLEFT", 0, 0)
+    sheet:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -4, 4)
+    sheet:EnableMouse(true)
+    sheet:EnableMouseWheel(true)
+    sheet:SetScript("OnMouseWheel", function() end)
+    local base = sheet:CreateTexture(nil, "BACKGROUND", nil, -8)
+    base:SetColorTexture(.05, .05, .05, 1)
+    base:SetAllPoints(sheet)
+    local art = sheet:CreateTexture(nil, "BACKGROUND", nil, -7)
+    art:SetAllPoints(form)
+    art:Hide()
+
+    local parts = sheetParts
+    parts.art = art
+    parts.close = createCloseButton(sheet)
+    parts.close:SetPoint("TOPRIGHT", sheet, "TOPRIGHT", -4, -4)
+    parts.close:SetScript("OnClick", closeSheet)
+    parts.close:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.NATIVE_RECIPES_SHEET_CLOSE)
+        GameTooltip:Show()
+    end)
+    parts.close:SetScript("OnLeave", hideOwnedTooltip)
+
+    local iconButton = CreateFrame("Button", nil, sheet)
+    iconButton:SetSize(44, 44)
+    iconButton:SetPoint("TOPLEFT", sheet, "TOPLEFT", 16, -16)
+    iconButton:RegisterForClicks("LeftButtonUp")
+    local icon = iconButton:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints(iconButton)
+    iconButton.Icon = icon
+    iconButton:SetScript("OnEnter", showResultTooltip)
+    iconButton:SetScript("OnLeave", hideOwnedTooltip)
+    iconButton:SetScript("OnClick", function() if linking() then linkRecipe(selectedID) end end)
+    parts.icon = iconButton
+
+    parts.title = sheetText("GameFontHighlightLarge", true)
+    parts.title:SetMaxLines(2)
+    parts.title:SetPoint("LEFT", iconButton, "RIGHT", 10, 0)
+    parts.title:SetPoint("RIGHT", sheet, "RIGHT", -34, 0)
+    parts.status = sheetText("GameFontNormal")
+    parts.reason = sheetText("GameFontNormalSmall", true)
+    parts.outputLabel = sheetText("GameFontNormal")
+    parts.output = createItemRow()
+    parts.reagentsLabel = sheetText("GameFontNormal")
+    parts.rows = {}
+    for index = 1, SHEET_REAGENTS do parts.rows[index] = createItemRow() end
+    parts.more = sheetText("GameFontDisableSmall")
+    parts.sourceLabel = sheetText("GameFontNormal")
+    parts.source = sheetText("GameFontHighlightSmall", true)
+    parts.frames = {parts.close, iconButton, parts.output}
+    for _, row in ipairs(parts.rows) do parts.frames[#parts.frames + 1] = row end
+end
+
+-- Stacks the shown regions under the icon. Nothing is measured: each one
+-- anchors to the bottom of the previous one.
+local function stack(regions)
+    local previous, gap = sheetParts.icon, 12
+    for _, entry in ipairs(regions) do
+        local region = entry[1]
+        if entry[2] then
+            region:ClearAllPoints()
+            region:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", 0, -(entry[3] or gap))
+            region:SetPoint("RIGHT", sheet, "RIGHT", -16, 0)
+            region:Show()
+            previous = region
+        else
+            region:Hide()
+        end
+    end
+end
+
+local function fillItemRow(row, itemID, text, sources, enough)
+    row.itemID = itemID
+    row.Icon:SetTexture(itemIcon(itemID))
+    row.Name:SetText(text)
+    if enough == nil then row.Name:SetTextColor(itemColor(itemID))
+    elseif enough then row.Name:SetTextColor(colorRGB(HIGHLIGHT_FONT_COLOR, 1, 1, 1))
+    else row.Name:SetTextColor(colorRGB(GRAY_FONT_COLOR, .5, .5, .5)) end
+    row.Sources:SetText(sources or "")
+end
+
+local function reagentSources(itemID)
+    local nativeUI = ns.NativeUI
+    if not nativeUI or not nativeUI.FormatSources then return "" end
+    local bank = ns.API.BankCount and ns.API.BankCount(itemID) or 0
+    local vendor = ns.Merchant and ns.Merchant.GetReagentSourceStock and ns.Merchant.GetReagentSourceStock(itemID)
+    return (nativeUI.FormatSources(bank, vendor, true):gsub("\n", "   "))
+end
+
+local function renderSheet(childKey)
+    if not sheet then return end
+    local record = selectedID and cache and cache.key == childKey and cache.byID[selectedID]
+    if not record then
+        if selectedID then closeSheet() end
+        if sheet:IsShown() then sheet:Hide() end
+        return
+    end
+    local parts, info = sheetParts, recipeDetails(record.recipeID)
+    local level = page:GetFrameLevel() + SHEET_LEVEL
+    sheet:SetFrameLevel(level)
+    for _, frame in ipairs(parts.frames) do frame:SetFrameLevel(level + 2) end
+
+    local atlas
+    local background = page.SchematicForm.Background
+    if background and background.GetAtlas then
+        local ok, value = pcall(background.GetAtlas, background)
+        if ok and type(value) == "string" and not secret(value) and value ~= "" then atlas = value end
+    end
+    parts.art:SetShown(atlas ~= nil and pcall(parts.art.SetAtlas, parts.art, atlas))
+
+    parts.icon.Icon:SetTexture(record.icon or (info.outputItemID and itemIcon(info.outputItemID)) or QUESTION_ICON)
+    parts.title:SetText(record.name)
+    parts.status:SetText(L.NATIVE_RECIPES_TOOLTIP_TITLE)
+    parts.outputLabel:SetText(L.NATIVE_RECIPES_SHEET_OUTPUT)
+    parts.reagentsLabel:SetText(L.NATIVE_RECIPES_REAGENTS)
+    parts.sourceLabel:SetText(L.NATIVE_RECIPES_SHEET_SOURCE)
+    parts.status:SetTextColor(colorRGB(RED_FONT_COLOR, 1, .1, .1))
+    parts.reason:SetText(record.disabledReason or "")
+    parts.reason:SetTextColor(colorRGB(RED_FONT_COLOR, 1, .1, .1))
+
+    local regions = {{parts.status, true}, {parts.reason, record.disabledReason ~= nil, 4}}
+    local outputID = info.outputItemID
+    if outputID then
+        local name = ns.ItemName(outputID)
+        if info.outputMin and info.outputMax and info.outputMax > 1 then
+            name = name .. (info.outputMin == info.outputMax and (" ×" .. info.outputMin)
+                or (" ×" .. info.outputMin .. "-" .. info.outputMax))
+        end
+        local bags = ns.API.ReadBagCount and ns.API.ReadBagCount(outputID)
+        fillItemRow(parts.output, outputID, name,
+            type(bags) == "number" and bags > 0 and L.NATIVE_RECIPES_SHEET_OWNED:format(bags) or "")
+    end
+    regions[#regions + 1] = {parts.outputLabel, outputID ~= nil, 14}
+    regions[#regions + 1] = {parts.output, outputID ~= nil, 6}
+    local reagents = info.reagents
+    regions[#regions + 1] = {parts.reagentsLabel, #reagents > 0, 14}
+    for index, row in ipairs(parts.rows) do
+        local reagent = reagents[index]
+        if reagent then
+            local bags = ns.API.ReadBagCount and ns.API.ReadBagCount(reagent.itemID) or 0
+            if type(bags) ~= "number" then bags = 0 end
+            fillItemRow(row, reagent.itemID,
+                tostring(bags) .. " / " .. tostring(reagent.quantity) .. " " .. ns.ItemName(reagent.itemID),
+                reagentSources(reagent.itemID), bags >= reagent.quantity)
+        end
+        regions[#regions + 1] = {row, reagent ~= nil, index == 1 and 6 or 4}
+    end
+    local hidden = #reagents - SHEET_REAGENTS
+    parts.more:SetText(hidden > 0 and L.NATIVE_RECIPES_SHEET_MORE:format(hidden) or "")
+    regions[#regions + 1] = {parts.more, hidden > 0, 4}
+    parts.source:SetText(info.sourceText or "")
+    regions[#regions + 1] = {parts.sourceLabel, info.sourceText ~= nil, 14}
+    regions[#regions + 1] = {parts.source, info.sourceText ~= nil, 4}
+    stack(regions)
+    sheet:Show()
 end
 
 local function build()
@@ -610,6 +897,8 @@ local function build()
     driver = CreateFrame("Frame", nil, list)
     driver:SetScript("OnShow", schedule)
     driver:SetScript("OnHide", schedule)
+
+    buildSheet()
 end
 
 local function setBoxTop(withNote)
@@ -692,6 +981,7 @@ end
 
 local function hideFeature()
     if overlay then overlay:Hide() end
+    closeSheet()
     if tooltipRow and GameTooltip and GameTooltip:IsOwned(tooltipRow) then GameTooltip:Hide() end
     tooltipRow = nil
 end
@@ -729,6 +1019,7 @@ local function flushInner()
         if visible then
             if source == "own" then ensureData(childKey) end
             renderContent(source, childKey)
+            renderSheet(childKey)
         end
     else
         hideFeature()
@@ -828,6 +1119,7 @@ local EVENTS = {
     "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE",
     "TRADE_SKILL_DATA_SOURCE_CHANGING", "TRADE_SKILL_DATA_SOURCE_CHANGED",
     "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED", "SPELL_DATA_LOAD_RESULT",
+    "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
 }
 
@@ -838,6 +1130,10 @@ local function onEvent(_, event, ...)
             lastBlocked = string.format("%s %s (%s)", event, tostring(not secret(functionName) and functionName or "?"),
                 Filter.GetMode())
         end
+        return
+    elseif event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" then
+        -- Counts, names and icons on the open sheet.
+        if sheet and sheet:IsShown() then schedule() end
         return
     elseif event == "SPELL_DATA_LOAD_RESULT" then
         local spellID, success = ...
@@ -874,6 +1170,15 @@ local function installHooks()
     if list.SearchBox and list.SearchBox.HookScript then list.SearchBox:HookScript("OnTextChanged", schedule) end
     local reset = list.FilterDropdown and list.FilterDropdown.ResetButton
     if reset and reset.HookScript then reset:HookScript("OnClick", onReset) end
+    -- A recipe Blizzard selects (a chat link, for example) replaces the sheet.
+    if type(page.SelectRecipe) == "function" then
+        hooksecurefunc(page, "SelectRecipe", function(_, recipeInfo)
+            local id = type(recipeInfo) == "table" and recipeInfo.recipeID
+            if type(id) ~= "number" or secret(id) then return end
+            if nativeRecipeID and id ~= nativeRecipeID and selectedID then closeSheet() end
+            nativeRecipeID = id
+        end)
+    end
 end
 
 function Filter.Install()
