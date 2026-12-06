@@ -176,3 +176,31 @@ illisibles aussi sur `4455291`, et tous passent maintenant.
 - la validation en jeu de la version finale (section 5) ;
 - l'obtention réelle de 470349 et des autres recettes de l'époque de la
   Saison de la découverte classées ailleurs.
+
+## 7. Validation en jeu et passage en 1.6.0-beta
+
+Validation en jeu sur `18449a9`, addon identique jusqu'à `274472c`
+(`evidence/en-jeu.md`, sections 6 à 9) :
+
+| Vérification | Résultat |
+| --- | --- |
+| `/cab debug`, Alchimie en Apprises puis en Non apprises, sans recherche ni filtre | 196 listées = 85 apprises + 96 non apprises + 15 Saison de la découverte. **96 non apprises, 96 affichées.** Aucune lecture partielle. |
+| `/cab debug`, Herboristerie, fenêtre fermée | 2 recettes non apprises propres à Forever. L'état « closed » est correct. |
+| Fabrication après usage de Non apprises et de la fiche (`taintLog=1`) | Fabrication réussie. Aucune action bloquée selon CAB, et aucun nouveau `taint.log` : au niveau 1, le jeu n'écrit que les actions bloquées. |
+| Position de la recherche agrandie (Apprises → Non apprises → Apprises) | Position retrouvée. |
+| Manette en combat | **Non vérifié en jeu** (pas de manette). Vérifié en simulation seulement. |
+
+La version passe en **`1.6.0-beta`**, dans le `.toc` et les deux README. La
+branche reste `1.6.0-alpha`, et ce dossier garde son nom `audit/1.6.0-alpha`
+pour l'historique. Aucun tag ni aucune publication n'a été fait. La
+spécification Lua locale qui refusait le suffixe `-alpha`
+(`tests/localization_spec.lua:231`) reconnaît le suffixe bêta, d'après le
+contre-audit.
+
+**Restent ouverts :**
+- la manette en combat, à vérifier en jeu ;
+- les recettes de l'époque de la Saison de la découverte rangées dans des
+  catégories ordinaires, dont 470349 en Secourisme, homonyme de 18630 : leur
+  obtention sur Forever reste à établir ;
+- un emplacement à plusieurs composants possibles affiche son premier objet ;
+- la fluidité en Forge ou Travail du cuir n'a pas été mesurée.

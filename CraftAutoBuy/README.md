@@ -1,6 +1,6 @@
 # CraftAutoBuy
 
-**Version 1.6.0-alpha pour WoW Forever.** Sur les builds **71139** et **71309** de
+**Version 1.6.0-beta pour WoW Forever.** Sur les builds **71139** et **71309** de
 Forever 1.60.1, CAB retrouve les recettes apprises même quand les métiers sont
 fermés. À la mise à jour, CAB conserve le catalogue du personnage et actualise
 les métiers dont la lecture était encore provisoire.

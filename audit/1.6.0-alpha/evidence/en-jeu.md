@@ -187,3 +187,14 @@ bloquée, et aucun nouveau `taint.log` n'existe après le test.
 
 Remarque : un `/reload` efface la mémoire de « Dernière action bloquée » de
 `/cab debug`. Ce relevé a été fait avant tout rechargement (voir plus haut).
+
+## 9. Recherche agrandie et manette, sur 18449a9
+
+- **Position de la recherche agrandie :** le joueur a fait une recherche avec
+  beaucoup de résultats en Apprises, défilé au milieu, puis fait un
+  aller-retour Non apprises → Apprises. La position est retrouvée.
+  Test concluant.
+- **Manette en combat :** non vérifié en jeu, le joueur n'a pas de manette.
+  Le comportement n'a été vérifié qu'en simulation, par Codex avec le vrai
+  `Sidebar.lua` (`verification-codex-0aaf19a.md`), et par le banc pour la
+  partie « menu sans entrées ».

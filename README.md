@@ -3,7 +3,7 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.6.0-alpha**. On Forever 1.60.1 builds **71139** and **71309**, CAB can
+Version **1.6.0-beta**. On Forever 1.60.1 builds **71139** and **71309**, CAB can
 find learned recipes with profession windows closed. When you update, CAB
 keeps your character's catalogue and refreshes any provisional profession records.
 
@@ -15,7 +15,7 @@ opening a recipe from a link can still bring the list back to the top.
 CraftAutoBuy groups count updates for filtered recipes. Brief pauses can still
 occur during crafting, including when the search field is empty.
 
-**New in 1.6.0-alpha:** the **Filter** menu of the native recipe list starts
+**New in 1.6.0-beta:** the **Filter** menu of the native recipe list starts
 with **Recipes: Learned / Unlearned**. **Learned**, the default, leaves
 Blizzard's list unchanged. **Unlearned** covers the list with the recipes of the
 open profession that you have not learned yet, as the game lists them for your
@@ -85,7 +85,7 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. Version **1.6.0-alpha**. Sur les builds
+dans **World of Warcraft: Forever**. Version **1.6.0-beta**. Sur les builds
 **71139** et **71309** de Forever 1.60.1, CAB retrouve les recettes apprises
 même quand les métiers sont fermés. La mise à jour conserve le catalogue du
 personnage et actualise les métiers dont la lecture était encore provisoire.
@@ -99,7 +99,7 @@ recette par un lien, elle peut encore revenir en haut.
 CraftAutoBuy regroupe les mises à jour des compteurs de la liste filtrée.
 De brèves saccades peuvent encore survenir pendant la fabrication, même avec la recherche vide.
 
-**Nouveauté de la 1.6.0-alpha :** le menu **Filtre** de la liste native des
+**Nouveauté de la 1.6.0-beta :** le menu **Filtre** de la liste native des
 recettes commence par **Recettes : Apprises / Non apprises**. **Apprises**, le
 choix par défaut, laisse la liste de Blizzard inchangée. **Non apprises**
 recouvre la liste avec les recettes du métier ouvert que vous n’avez pas encore
