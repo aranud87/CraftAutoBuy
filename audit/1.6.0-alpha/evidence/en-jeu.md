@@ -88,3 +88,51 @@ client.
 5. La fiche au clic fonctionne. Le texte Coût / Gains d'Auctionator passait
    par-dessus. Après correction, le joueur répond : « non ça me semble bien
    là, c'est corrigé ».
+
+## 6. `/cab debug` sur 18449a9 (version testée, mode Apprises)
+
+Relevé du joueur, dans l'ordre : sans métier ouvert, avec l'Alchimie, avec
+l'Herboristerie, puis fenêtre fermée.
+
+```
+CraftAutoBuy : CraftAutoBuy 1.6.0-alpha
+CraftAutoBuy : Recettes non apprises : mode learned, état loading, ligne de métier nil ; 0 listées, 0 apprises, 0 non apprises, 0 affichées.
+CraftAutoBuy : Dernière action bloquée : -.
+
+CraftAutoBuy : Recettes non apprises : mode learned, état own, ligne de métier 171 ; 196 listées, 85 apprises, 96 non apprises, 0 affichées.
+CraftAutoBuy : Exclues : autre ligne de métier 0, premier rang appris 0, sort connu 0, factices 0, refonte 0, récolte 0, Saison de la découverte 15.
+CraftAutoBuy : Avec un texte de source : 0 ; types de source : nil=96.
+CraftAutoBuy : Index des recettes 71309 : 8 recettes ni connues ni listées par le jeu.
+CraftAutoBuy : Premières recettes non apprises : Breuvage de marche sur l’eau (11447), Breuvage de révélation (1250775), Breuvage de vision de rêve (11468), Breuvage des langages (2365), Don d'Arthas (11466)
+CraftAutoBuy : Dernière action bloquée : -.
+
+CraftAutoBuy : Recettes non apprises : mode learned, état own, ligne de métier 182 ; 3 listées, 1 apprises, 2 non apprises, 0 affichées.
+CraftAutoBuy : Exclues : autre ligne de métier 0, premier rang appris 0, sort connu 0, factices 0, refonte 0, récolte 0, Saison de la découverte 0.
+CraftAutoBuy : Avec un texte de source : 0 ; types de source : nil=2.
+CraftAutoBuy : Index des recettes 71309 : 0 recettes ni connues ni listées par le jeu.
+CraftAutoBuy : Premières recettes non apprises : Hybrideur de graines (1263070), Serre (1262980)
+CraftAutoBuy : Dernière action bloquée : -.
+
+CraftAutoBuy : Recettes non apprises : mode learned, état closed, ligne de métier nil ; 0 listées, 0 apprises, 0 non apprises, 0 affichées.
+CraftAutoBuy : Dernière action bloquée : -.
+```
+
+(Les lignes de version, de client, de recette et de catalogue sont omises ;
+elles sont identiques aux relevés précédents, sauf « fabricables : 43 ».)
+
+Ce que montre ce relevé :
+- **Alchimie :** 196 = 85 apprises + 96 non apprises + 15 exclues comme Saison
+  de la découverte. Cela correspond aux 15 lignes de la catégorie 2592 et à
+  l'en-tête « Non apprises (96) » de la capture 04.
+- **Apprises :** le compte ne porte plus que sur la ligne ouverte (85, comme
+  avant pour l'Alchimie).
+- **Identifiants :** ils apparaissent dans les exemples. 1250775 est une
+  recette propre à Forever (catégorie 2651, Draughts).
+- **Herboristerie :** métier de récolte avec deux recettes non apprises
+  propres à Forever (1263070, 1262980). Elles ne sont pas exclues :
+  `isGatheringRecipe` est faux pour elles.
+- **Aucune lecture partielle** n'est signalée, et aucune action n'a été
+  bloquée.
+- **« 0 affichées » :** le relevé a été fait en mode Apprises, où le panneau
+  n'est pas affiché. La comparaison « non apprises » / « affichées » demande
+  le mode Non apprises, sans recherche ni filtre.
