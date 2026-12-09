@@ -3,9 +3,11 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.6.0-beta**. On Forever 1.60.1 builds **71139** and **71309**, CAB can
-find learned recipes with profession windows closed. When you update, CAB
-keeps your character's catalogue and refreshes any provisional profession records.
+Version **1.6.1-beta** adds support for Forever 1.60.1 build **71346**.
+CAB can read your learned recipes while your profession windows are closed.
+When you update on build 71346, your saved catalogue stays visible while CAB
+checks your spellbook once for recipes you have learned or forgotten. Later
+logins reuse the refreshed catalogue. Earlier supported builds keep their recipe data.
 
 When you reopen a profession, Blizzard selects the recipe. When a search is
 longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
@@ -85,10 +87,12 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. Version **1.6.0-beta**. Sur les builds
-**71139** et **71309** de Forever 1.60.1, CAB retrouve les recettes apprises
-même quand les métiers sont fermés. La mise à jour conserve le catalogue du
-personnage et actualise les métiers dont la lecture était encore provisoire.
+dans **World of Warcraft: Forever**. La version **1.6.1-beta** prend en charge
+le build **71346** de Forever 1.60.1. CAB retrouve vos recettes apprises même
+quand les métiers sont fermés. À la mise à jour sur ce build, votre catalogue
+reste visible pendant que CAB relit une fois le grimoire pour tenir compte des
+recettes apprises ou oubliées. Les connexions suivantes réutilisent ce catalogue.
+Les anciens builds pris en charge conservent leurs données de recettes.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,

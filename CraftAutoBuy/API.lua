@@ -861,7 +861,11 @@ function API.GetRecipeIndexBuild()
     -- An old SavedVariables backgroundBuild remains valid on its own index.
     local indexes = ns.RecipeIndexes
     if indexes then
-        ns.RecipeIndex = build >= indexes.current.firstBuild and indexes.current or indexes.previous
+        if indexes.latest and build >= indexes.latest.firstBuild then
+            ns.RecipeIndex = indexes.latest
+        else
+            ns.RecipeIndex = build >= indexes.current.firstBuild and indexes.current or indexes.previous
+        end
     end
     local index = ns.RecipeIndex
     local compatible = type(index) == "table" and index.compatibleBuilds
