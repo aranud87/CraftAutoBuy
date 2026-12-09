@@ -297,4 +297,10 @@ local current = {
     parents = ns.RecipeIndex.parents,
 }
 
-ns.RecipeIndexes = {previous = ns.RecipeIndex, current = current}
+-- Share identical candidates, but recheck learned spells across this patch.
+local latest = {
+    schema = 1, interface = 16001, build = 71346, firstBuild = 71346,
+    version = "1.60.1.71346", buildVerified = true,
+    professions = current.professions, parents = current.parents,
+}
+ns.RecipeIndexes = {previous = ns.RecipeIndex, current = current, latest = latest}

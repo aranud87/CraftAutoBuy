@@ -130,9 +130,29 @@ def baseline_rows(state_dir):
     return rows
 
 
+def matches_columns(table, header, reference):
+    if len(set(header)) != len(header):
+        return False
+    if table == "SkillLineAbility":
+        # WoWDBDefs 1d8415f renames both elements of one array in layout 224F7EA0.
+        old = ("Field_5_5_4_67090_014_0", "Field_5_5_4_67090_014_1")
+        new = ("CharacterPoints_0", "CharacterPoints_1")
+        names = set(old + new)
+        expected = names.intersection(reference)
+        actual = names.intersection(header)
+        if actual and actual not in (set(old), set(new)):
+            return False
+        if expected and actual != expected:
+            if not actual or expected not in (set(old), set(new)):
+                return False
+            rename = dict(zip(old, new)) if expected == set(old) else dict(zip(new, old))
+            return header == [rename.get(column, column) for column in reference]
+    return reference.keys() <= set(header)
+
+
 def validate_export(table, data, reference):
     header = next(csv.reader(data.decode("utf-8-sig").splitlines()), [])
-    if not reference[0].keys() <= set(header) or len(set(header)) != len(header):
+    if not matches_columns(table, header, reference[0]):
         raise ValueError("unexpected or incomplete DB2 column names")
     records = gen.source_rows(table, data)
     if table == "SkillLine":
@@ -268,7 +288,7 @@ def watch_build(state_dir, version, config, regions, checked, baseline, get_cata
             result = "changed" if changed else "identical"
             matches_build_pins = None
             accepted = gen.accepts_build(version)
-            if accepted or version in (gen.VERSION, *gen.COMPATIBLE_VERSIONS):
+            if accepted or version in (gen.VERSION, gen.LATEST_VERSION, *gen.COMPATIBLE_VERSIONS):
                 pins = gen.source_hashes(version)
                 matches_build_pins = all(data["sha256"] == pins[table] for table, data in sources.items())
             if matches_build_pins and accepted:
