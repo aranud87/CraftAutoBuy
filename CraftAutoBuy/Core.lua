@@ -347,6 +347,8 @@ function ns.Refresh()
     if ns.NativeUI then ns.NativeUI.Refresh() end
     if ns.NativeRecipeFilter and ns.NativeRecipeFilter.RefreshSheet then ns.NativeRecipeFilter.RefreshSheet() end
     if ns.Settings then ns.Settings.Sync() end
+    -- Display only, and only while the basket view is shown.
+    if ns.Basket and ns.Basket.Refresh then ns.Basket.Refresh() end
 end
 
 local function selectRecipe(recipeID, key)
@@ -621,6 +623,17 @@ end
 
 function ns.Cancel(stopRequested)
     -- All callers are explicit user actions (Cancel buttons or /cab stop).
+    -- While a merchant basket buys, or checks the lot it sent after a stop,
+    -- Cancel is shown because of it: stop the basket only (a second signal
+    -- does nothing) and keep a resting project as it is.
+    local basketState = ns.Basket and ns.Basket.State and ns.Basket.State()
+    local job = ns.job
+    local projectBusy = job and (job.running or job.pending or job.awaitingPurchase)
+    if basketState == "running" or (basketState == "stopping" and not projectBusy
+        and not ns.pendingStart and not ns.bankConfirmation) then
+        ns.Basket.RequestStop(nil)
+        return
+    end
     -- Detach first: the client can synchronously emit interruption events.
     local pending = ns.job and ns.job.pending
     preserveBankPurchaseQuantity(ns.job)
@@ -767,7 +780,7 @@ function ns.PausePurchaseContinuation()
         if purchaseOnly then
             preserveBankPurchaseQuantity(job)
             ns.job = nil
-            ns.Merchant.Stop()
+            ns.Merchant.Stop("recipe")
         end
         ns.status = inFlight and L.LAST_PURCHASE_PENDING
             or (complete and L.PURCHASE_READY_CLICK or L.PURCHASE_CRAFT_PAUSED)
@@ -783,7 +796,7 @@ local function pause(message, alreadyReported, formatReason)
         preserveBankPurchaseQuantity(ns.job)
         clearBankApproval()
         ns.job = nil
-        ns.Merchant.Stop()
+        ns.Merchant.Stop("recipe")
     end
     ns.status = message
     if message == L.BANK_OVERRIDE_CHANGED and not alreadyReported then ns.Print(message) end
@@ -1497,6 +1510,9 @@ function ns.OnEvent(event, ...)
             -- already read it: an unreadable value never allows spending.
             if CraftAutoBuyDB.autoBuy ~= true then CraftAutoBuyDB.autoBuy = false end
             if CraftAutoBuyDB.openAtMerchant ~= true then CraftAutoBuyDB.openAtMerchant = false end
+            -- Opening the basket with the merchant is on unless explicitly off:
+            -- a damaged value only ever opens a window, it never spends.
+            if CraftAutoBuyDB.basketAutoOpen ~= false then CraftAutoBuyDB.basketAutoOpen = true end
             -- Apply this character's saved language before creating the UI.
             if ns.Settings then ns.Settings.Install()
             else ns.Locale.SetLocale(ns.Locale.GetClientLocale()) end
@@ -1572,7 +1588,8 @@ function ns.OnEvent(event, ...)
         if ns.NativeCraft then ns.NativeCraft.Refresh() end
         ns.PausePurchaseContinuation()
         if ns.job then
-            ns.Merchant.Stop()
+            -- The project's purchases only: a merchant basket goes on.
+            ns.Merchant.Stop("recipe")
             ns.job.running = false
             ns.status = L.PROJECT_PAUSED_REOPEN
             ns.Refresh()
@@ -1589,8 +1606,13 @@ function ns.OnEvent(event, ...)
         local sold = learnVendors()
         ns.Refresh()
         if ns.Settings then ns.Settings.Install() end
+        -- The basket view is created under the CraftAutoBuy merchant button.
+        if ns.BasketUI and ns.BasketUI.Install then ns.BasketUI.Install() end
+        if ns.Basket and ns.Basket.OnMerchantShow then ns.Basket.OnMerchantShow() end
         openAtSupplier(sold)
     elseif event == "MERCHANT_CLOSED" then
+        -- Closing the merchant is one of the basket's stop signals.
+        if ns.Basket and ns.Basket.OnMerchantClosed then ns.Basket.OnMerchantClosed() end
         ns.CancelBankConfirmation()
         openOnMerchantVisit = false
         if ns.pendingStart and ns.pendingStart.requiresMerchant then
@@ -1625,8 +1647,15 @@ function ns.OnEvent(event, ...)
         ns.Merchant.Tick(now())
         if event == "MERCHANT_UPDATE" and ns.Merchant.IsOpen() then openAtSupplier(learnVendors()) end
         ns.Refresh()
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        -- Display only: a stack size or a name the basket waited for.
+        if ns.Basket and ns.Basket.Refresh then ns.Basket.Refresh() end
+    elseif event == "PLAYER_STARTED_MOVING" then
+        -- Moving the character stops a running basket; it never resumes one.
+        if ns.Basket and ns.Basket.OnPlayerMoving then ns.Basket.OnPlayerMoving() end
     elseif event == "PLAYER_REGEN_DISABLED" then
         combatEvent = true
+        if ns.Basket and ns.Basket.RequestStop then ns.Basket.RequestStop(L.PURCHASES_STOPPED_COMBAT) end
         ns.CancelBankConfirmation()
         openOnMerchantVisit = false
         ns.pendingStart = nil
@@ -1741,6 +1770,7 @@ for _, event in ipairs({
     "TRADE_SKILL_DATA_SOURCE_CHANGED", "TRADE_SKILL_DETAILS_UPDATE", "TRADE_SKILL_FAVORITES_CHANGED",
     "NEW_RECIPE_LEARNED", "BAG_UPDATE_DELAYED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE", "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED",
+    "PLAYER_STARTED_MOVING", "GET_ITEM_INFO_RECEIVED",
     "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "BAG_UPDATE",
     "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
     "UNIT_SPELLCAST_INTERRUPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UPDATE_TRADESKILL_CAST_STOPPED",
@@ -1754,7 +1784,8 @@ SlashCmdList.CRAFTAUTOBUY = function(message)
     local command, arg = (message or ""):match("^(%S*)%s*(.-)$")
     command = command:lower()
     if command == "stop" then
-        if ns.BankTransfer and ns.BankTransfer.IsBusy() then ns.BankTransfer.Cancel("BANK_TRANSFER_CANCELLED")
+        if ns.Basket and ns.Basket.IsRunning and ns.Basket.IsRunning() then ns.Basket.RequestStop(nil)
+        elseif ns.BankTransfer and ns.BankTransfer.IsBusy() then ns.BankTransfer.Cancel("BANK_TRANSFER_CANCELLED")
         else ns.Cancel() end
     elseif command == "reconcile" then ns.Merchant.RequestReconciliation()
     elseif command == "scan" then ns.Scan()

@@ -1,10 +1,11 @@
 # CraftAutoBuy
 
-**Version 1.6.1-beta pour WoW Forever.** Sur le build **71346** de Forever 1.60.1,
-CAB retrouve tes recettes apprises même quand tes métiers sont fermés. À la
-mise à jour, ton catalogue reste visible pendant que CAB relit une fois ton
-grimoire pour tenir compte des recettes apprises ou oubliées. Les connexions
-suivantes réutilisent ce catalogue.
+**Version 1.7.0-beta pour WoW Forever.** Nouveauté : le **panier** chez les
+marchands (voir « Panier chez les marchands »). Sur le build **71346** de
+Forever 1.60.1, CAB retrouve tes recettes apprises même quand tes métiers sont
+fermés. À la mise à jour, ton catalogue reste visible pendant que CAB relit une
+fois ton grimoire pour tenir compte des recettes apprises ou oubliées. Les
+connexions suivantes réutilisent ce catalogue.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,
@@ -531,6 +532,119 @@ et métiers restent ceux du client WoW, indépendamment de la langue de CAB.
 L'interface CAB est prévue pour le clavier et la souris. En mode d'interface
 manette, les onglets CAB et Stock sont masqués et les commandes natives du jeu
 sont restituées.
+
+## Panier chez les marchands
+
+Chez n’importe quel marchand, le panier s’ouvre avec la fenêtre du marchand,
+dans sa propre fenêtre, dans le même cadre que celle du marchand (sans
+portrait), à droite de celle-ci. Le bouton **Panier**, placé sous la fenêtre du
+marchand, sous le bouton **CraftAutoBuy**, l’ouvre ou la referme, comme son
+bouton de fermeture ; fermée, elle le reste jusqu’à la fin de la visite. Pour
+qu’elle ne s’ouvre plus d’elle-même, décoche **Ouvrir le panier chez les
+marchands** dans le menu du bouton **CraftAutoBuy** : seul le bouton **Panier**
+l’ouvre alors, à partir de la visite suivante. Si CraftAutoBuy ouvre aussi les
+métiers chez un vendeur de fournitures, les deux fenêtres se placent à droite du
+marchand : déplace le panier une fois, il garde sa place. La boutique native
+reste visible et utilisable à côté.
+Sous la liste, la zone du compte rendu et des messages a la hauteur de son
+texte, avec toujours une ligne gardée pour le message juste au-dessus du total :
+un message d’une ligne qui apparaît ou disparaît pendant la saisie ne déplace pas
+la liste.
+La fenêtre se déplace par sa barre de titre et garde sa place pour ce
+personnage ; un double clic sur la barre la remet à côté du marchand. Elle se
+ferme avec le marchand. Sur l’onglet **Rachat**, elle se masque et le bouton
+**Panier** est grisé.
+Le panier ne dépend d’aucun métier, d’aucune recette ni d’aucun projet : il
+sert aussi pour l’eau, la nourriture ou une recette.
+
+Le panier liste toutes les offres du marchand, toutes pages comprises, avec le
+prix du marchand (« 25 pc les 5 », « 2 pa l’unité »). Chaque ligne commence à
+0. Saisis un nombre d’**objets** : **400** achète 400 objets, quel que soit ton
+stock. Les boutons **−** et **+** avancent d’un paquet du marchand ; une quantité
+qui n’est pas un multiple du paquet (7 pour un paquet de 5) est refusée avec les
+deux choix possibles. Le panier affiche le total de chaque ligne, le total en
+pièces, le nombre d’emplacements supplémentaires et, entre parenthèses, les
+emplacements libres que ses objets peuvent occuper (en rouge s’ils ne
+suffisent pas) : les piles déjà entamées sont remplies d’abord, les sacs
+spécialisés et le sac de composants ne reçoivent que ce qu’ils acceptent (une bourse
+d’herbes placée dans l’emplacement du sac de composants ne reçoit que des
+herbes). Si le prix, la place, le stock du marchand,
+ton argent ou la limite d’un objet unique ne permettent pas tout le panier,
+**Acheter** reste grisé et la raison s’affiche au-dessus.
+
+Un seul clic sur **Acheter** achète tout le panier, lot par lot, dans la limite
+autorisée par le jeu à chaque achat (par exemple 20 fioles). Chaque lot attend
+sa livraison dans les sacs et son paiement (une baisse de ton argent d’au
+moins son prix) avant le suivant : le même objet reçu d’ailleurs (courrier,
+échange, butin) ne compte pas comme une livraison, sauf si d’autres dépenses
+(réparation, achat d’un autre objet) atteignent ensemble ce prix pendant son
+attente, même après 5 secondes ; vérifie alors tes sacs.
+Le reste est revérifié avant chaque achat : si une offre disparaît, si son prix
+change ou si le reste ne tient plus, l’achat s’arrête avec son bilan. Le clic
+vérifie aussi que le devis affiché est toujours exact ; sinon le panier se met
+à jour et attend un nouveau clic. Tant qu’un achat est préparé dans la boutique
+native (choix de quantité par Maj + clic, objet du marchand en main ou
+confirmation), **Acheter** reste grisé ; après un achat fait dans la boutique
+native (OK ou Entrée du choix de quantité, clic droit, confirmation, rachat),
+il le reste jusqu’à ce que les objets de cet achat soient arrivés dans les sacs
+et que son prix soit payé. Si l’achat ne peut pas être confirmé ainsi, le
+blocage reste : après 5 secondes, le panier l’indique ; vérifie tes sacs, puis
+saisis `/cab reconcile` pour le lever. C’est aussi le cas d’un second rachat
+cliqué très vite après un premier : le panier ne sait pas quel objet il rachète.
+Un `/reload` oublie ces achats encore attendus sans rien vérifier : ne l’emploie
+pas pour lever ce blocage.
+Les achats de composants d’une recette attendent aussi : tant qu’un tel achat
+n’est pas confirmé, ils ne commencent pas, et un achat fait dans la boutique
+native pendant ces achats les arrête avant l’ordre suivant s’il est encore
+attendu à ce moment (ses objets, ou une baisse de ton argent d’au moins son prix
+depuis cet achat, pas encore vus) ; sinon il ne les arrête pas.
+Pendant un achat du panier, et pendant les 5 secondes d’attente de son dernier
+lot, la grille de la boutique et ses boutons (pages, réparation) sont couverts
+et assombris, et l’onglet **Rachat** arrête l’achat. Un objet du marchand
+déposé directement dans un
+sac n’est pas suivi : attends qu’il arrive avant de cliquer sur **Acheter**.
+
+**Échap**, un pas du personnage, la fermeture du marchand, celle du panier,
+l’onglet **Rachat**, le combat ou `/cab stop` arrêtent l’achat. Une zone de
+saisie qui prend le clavier (la discussion ouverte par Entrée) ou un achat
+préparé ou fait dans la boutique native l’arrêtent aussi avant le lot suivant. Un clic sur
+**Acheter** pendant que le personnage se déplace n’achète rien. Si aucun lot n’est en route, le panier redevient modifiable tout de
+suite. Sinon, il affiche « Arrêt demandé · vérification du dernier lot » et
+attend ce lot. Le bilan donne les objets reçus et le reste ; le reste est
+proposé dans le panier chez le même marchand, et seul un nouveau clic l’achète.
+Une ligne du reste que tu modifies, même à 0, ne revient pas à la visite
+suivante.
+Un autre marchand commence toujours avec un panier vide. Hors achat, Échap
+garde son rôle habituel.
+
+Si un lot n’arrive pas dans les 5 secondes, il reste « à vérifier » avec son
+montant et bloque tout nouvel achat, comme pour les achats de composants, même
+après `/reload` : il faut alors encore voir son paiement, le nombre d’objets
+dans les sacs ne suffit pas. S’il arrive plus tard, il est compté une fois ; rouvre alors
+le marchand pour continuer. Si le même objet a été acheté dans la boutique
+native pendant cette attente (par la grille, qui n’est plus couverte une fois
+le lot « à vérifier », ou par une macro pendant son trajet), le lot est réglé
+quand cet achat l’est, ses objets et son prix venant après ceux du lot ; mais
+si cet achat n’a pas pu être identifié ou n’est jamais confirmé (refusé), s’il
+y a eu plusieurs achats dans la boutique native pendant cette attente (même
+d’autres objets), si les objets du lot étaient déjà arrivés quand cet achat a
+été fait, ou si un `/reload` a eu lieu entre cet achat et son règlement, les
+livraisons ne se distinguent plus : le lot reste « à vérifier », même s’il est
+arrivé et payé ; vérifie tes sacs, puis saisis `/cab reconcile`. S’il n’arrive jamais, `/cab reconcile` ouvre une
+confirmation qui lève le blocage : le lot est compté comme non reçu, mais il
+peut encore arriver. Rien n’est alors prérempli : vérifie tes sacs, puis saisis
+toi-même la quantité à acheter ; le bilan garde ce lot « à vérifier », ne le
+compte jamais dans le reste et ne chiffre plus le reste de sa ligne. N’utilise `/cab reconcile` qu’après avoir
+vérifié tes sacs. Si un achat fait dans la boutique native pendant qu’une
+confirmation de `/cab reconcile` est affichée n’est pas encore confirmé quand tu
+valides cette confirmation (c’est toujours le cas pendant celle d’un lot dont le
+paiement n’a pas été vu), elle ne lève rien : vérifie tes sacs et ton argent,
+puis saisis de nouveau `/cab reconcile`.
+
+Les offres payables en jetons ou en objets, celles que le jeu demande de
+confirmer (150 po ou plus par paquet), les offres en double et les achats livrés
+hors des sacs restent dans la boutique native, avec leur raison dans
+l’infobulle. Le panier n’est pas proposé en interface manette.
 
 ## Commandes de discussion
 

@@ -5,9 +5,10 @@ ns.Settings = Options
 
 local merchantButton, canvas, category, dialog, merchantMenu, contextMenu, languageMenu
 local checks, openChecks, languageChecks = {}, {}, {}
+local basketChecks = {}
 local languageButtons = {}
 local showLanguageMenu
-local lastMenuValue, lastMenuOpen
+local lastMenuValue, lastMenuOpen, lastMenuBasket
 local languageInitialized = false
 local transmutationChecks, opacityControls = {}, {}
 local MIN_OPACITY, MAX_OPACITY = 25, 100
@@ -47,6 +48,11 @@ local function openAtMerchant()
     return CraftAutoBuyDB and CraftAutoBuyDB.openAtMerchant == true or false
 end
 
+-- The basket window opens with each merchant unless the player unticked it.
+local function basketAutoOpen()
+    return not (CraftAutoBuyDB and CraftAutoBuyDB.basketAutoOpen == false)
+end
+
 local function language()
     local code = CraftAutoBuyDB and CraftAutoBuyDB.language
     return ns.Locale.HasLocale(code) and code or "auto"
@@ -83,6 +89,8 @@ function Options.Sync()
     local openValue = openAtMerchant()
     for _, check in ipairs(checks) do check:SetChecked(value) end
     for _, check in ipairs(openChecks) do check:SetChecked(openValue) end
+    local basketValue = basketAutoOpen()
+    for _, check in ipairs(basketChecks) do check:SetChecked(basketValue) end
     for _, check in ipairs(languageChecks) do check:SetChecked(check.localeCode == language()) end
     for _, control in ipairs(languageButtons) do control:SetText(languageLabel()) end
     local prefs = Options.GetTransmutationOptions()
@@ -95,8 +103,8 @@ function Options.Sync()
         control.minus:SetEnabled(prefs.opacity > MIN_OPACITY)
         control.plus:SetEnabled(prefs.opacity < MAX_OPACITY)
     end
-    if contextMenu and (lastMenuValue ~= value or lastMenuOpen ~= openValue) then
-        lastMenuValue, lastMenuOpen = value, openValue
+    if contextMenu and (lastMenuValue ~= value or lastMenuOpen ~= openValue or lastMenuBasket ~= basketValue) then
+        lastMenuValue, lastMenuOpen, lastMenuBasket = value, openValue, basketValue
         if contextMenu.ReinitializeAll then contextMenu:ReinitializeAll() end
     end
 end
@@ -111,6 +119,16 @@ function Options.SetOpenAtMerchant(value)
     return changed
 end
 
+-- Preference only: the next merchant visit opens the basket or not.
+function Options.SetBasketAutoOpen(value)
+    value = value and true or false
+    local changed = basketAutoOpen() ~= value
+    CraftAutoBuyDB = CraftAutoBuyDB or {}
+    CraftAutoBuyDB.basketAutoOpen = value
+    Options.Sync()
+    return changed
+end
+
 function Options.SetAutoBuy(value)
     value = value and true or false
     local changed = enabled() ~= value
@@ -119,9 +137,10 @@ function Options.SetAutoBuy(value)
     if not changed then Options.Sync(); return false end
     -- Changing a preference never purchases. Only the crafting action may buy.
     -- Turning it off also disarms a pending purchase-to-craft continuation.
+    -- A merchant basket is an explicit purchase, not an automatic one.
     if not value then
         if ns.PausePurchaseContinuation then ns.PausePurchaseContinuation() end
-        if ns.Merchant and ns.Merchant.Stop then ns.Merchant.Stop() end
+        if ns.Merchant and ns.Merchant.Stop then ns.Merchant.Stop("recipe") end
     end
     Options.Sync()
     if ns.Refresh then ns.Refresh() end
@@ -180,6 +199,18 @@ local function openCheckbox(parent, x, y, width)
     check:SetScript("OnClick", function(self) Options.SetOpenAtMerchant(self:GetChecked()) end)
     openChecks[#openChecks + 1] = check
     check:SetChecked(openAtMerchant())
+    return check
+end
+
+local function basketCheckbox(parent, x, y, width)
+    local check = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    check:SetSize(26, 26)
+    check:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    check.optionKey = "basketAutoOpen"
+    label(parent, function() return L.BASKET_AUTO_OPEN end, "GameFontHighlight", x + 29, y - 6, width or 400)
+    check:SetScript("OnClick", function(self) Options.SetBasketAutoOpen(self:GetChecked()) end)
+    basketChecks[#basketChecks + 1] = check
+    check:SetChecked(basketAutoOpen())
     return check
 end
 
@@ -357,11 +388,12 @@ end
 
 local function showFallbackMerchantMenu(owner)
     if not merchantMenu then
-        merchantMenu = floatingFrame("CraftAutoBuyMerchantMenu", 326, 205)
+        merchantMenu = floatingFrame("CraftAutoBuyMerchantMenu", 326, 243)
         label(merchantMenu, "CraftAutoBuy", "GameFontNormalLarge", 18, -18, 270)
         checkbox(merchantMenu, 14, -50, 270)
         openCheckbox(merchantMenu, 14, -88, 270)
-        button(merchantMenu, function() return L.ADDON_SETTINGS end, 18, -153, 290, Options.Open)
+        basketCheckbox(merchantMenu, 14, -126, 270)
+        button(merchantMenu, function() return L.ADDON_SETTINGS end, 18, -191, 290, Options.Open)
         merchantMenu:SetScript("OnShow", Options.Sync)
     end
     if merchantMenu:IsShown() then merchantMenu:Hide(); return end
@@ -379,10 +411,13 @@ local function showMerchantMenu(owner)
         root:CreateCheckbox(L.OPEN_AT_MERCHANT, openAtMerchant, function()
             Options.SetOpenAtMerchant(not openAtMerchant())
         end)
+        root:CreateCheckbox(L.BASKET_AUTO_OPEN, basketAutoOpen, function()
+            Options.SetBasketAutoOpen(not basketAutoOpen())
+        end)
         root:CreateDivider()
         root:CreateButton(L.ADDON_SETTINGS, Options.Open)
     end)
-    lastMenuValue, lastMenuOpen = enabled(), openAtMerchant()
+    lastMenuValue, lastMenuOpen, lastMenuBasket = enabled(), openAtMerchant(), basketAutoOpen()
     if contextMenu and contextMenu.SetClosedCallback then
         contextMenu:SetClosedCallback(function(closed)
             if contextMenu == closed then contextMenu = nil end
@@ -394,6 +429,7 @@ function Options.Install()
     CraftAutoBuyDB = CraftAutoBuyDB or {}
     if CraftAutoBuyDB.autoBuy == nil then CraftAutoBuyDB.autoBuy = true end
     if CraftAutoBuyDB.openAtMerchant == nil then CraftAutoBuyDB.openAtMerchant = false end
+    if CraftAutoBuyDB.basketAutoOpen ~= false then CraftAutoBuyDB.basketAutoOpen = true end
     if not ns.Locale.HasLocale(CraftAutoBuyDB.language) then CraftAutoBuyDB.language = "auto" end
     if not languageInitialized then applyLanguage() end
     if not merchantButton and MerchantFrame then

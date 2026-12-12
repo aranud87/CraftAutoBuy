@@ -3,11 +3,25 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.6.1-beta** adds support for Forever 1.60.1 build **71346**.
+Version **1.7.0-beta** supports Forever 1.60.1 build **71346**, like 1.6.1-beta.
 CAB can read your learned recipes while your profession windows are closed.
 When you update on build 71346, your saved catalogue stays visible while CAB
 checks your spellbook once for recipes you have learned or forgotten. Later
 logins reuse the refreshed catalogue. Earlier supported builds keep their recipe data.
+
+**New in 1.7.0-beta: the merchant basket.** At any merchant, a large window
+framed like the merchant window (without the portrait) opens beside it and lists
+every offer on every page. The **Basket** button under the merchant window
+closes or reopens it; untick **Open the basket at merchants** in the
+**CraftAutoBuy** button's menu to open it only with that button, from the next
+visit. Type how many items you want (in items, by whole
+merchant packs), check the line totals, the total and the bag slots needed and
+free, then click
+**Buy** once: CAB buys lot by lot, waits for each delivery and its payment, and stops at the
+first Escape or step. A stop with a lot on its way keeps checking that lot,
+then offers the rest at the same merchant; nothing is bought without a new
+click. Offers paid with tokens or items, or that the game asks to confirm,
+stay in the native window.
 
 When you reopen a profession, Blizzard selects the recipe. When a search is
 longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
@@ -87,12 +101,28 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. La version **1.6.1-beta** prend en charge
-le build **71346** de Forever 1.60.1. CAB retrouve vos recettes apprises même
-quand les métiers sont fermés. À la mise à jour sur ce build, votre catalogue
-reste visible pendant que CAB relit une fois le grimoire pour tenir compte des
-recettes apprises ou oubliées. Les connexions suivantes réutilisent ce catalogue.
-Les anciens builds pris en charge conservent leurs données de recettes.
+dans **World of Warcraft: Forever**. La version **1.7.0-beta** prend en charge
+le build **71346** de Forever 1.60.1, comme la 1.6.1-beta. CAB retrouve vos
+recettes apprises même quand les métiers sont fermés. À la mise à jour sur ce
+build, votre catalogue reste visible pendant que CAB relit une fois le grimoire
+pour tenir compte des recettes apprises ou oubliées. Les connexions suivantes
+réutilisent ce catalogue. Les anciens builds pris en charge conservent leurs
+données de recettes.
+
+**Nouveauté de la 1.7.0-beta : le panier chez les marchands.** Chez n’importe
+quel marchand, une grande fenêtre au même cadre que celle du marchand (sans
+portrait) s’ouvre à côté d’elle et liste toutes les offres, toutes pages
+comprises. Le bouton **Panier** sous la fenêtre du marchand la ferme ou la
+rouvre ; décochez **Ouvrir le panier chez les marchands** dans le menu du bouton
+**CraftAutoBuy** pour ne l’ouvrir que par ce bouton, à partir de la visite
+suivante.
+Saisissez le nombre d’objets voulus (par paquets entiers du marchand), vérifiez
+les totaux, le total, les emplacements nécessaires et libres, puis cliquez une
+seule fois sur **Acheter** : CAB achète lot par lot, attend chaque livraison
+et son paiement, et s’arrête au premier Échap ou au premier pas. Un arrêt avec un lot en route
+continue de vérifier ce lot, puis propose le reste chez le même marchand ;
+rien n’est acheté sans un nouveau clic. Les offres payables en jetons ou en
+objets, ou que le jeu demande de confirmer, restent dans la fenêtre native.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,
