@@ -1059,11 +1059,12 @@ local function checkUniqueLimits(perItem, names, block)
         if group.unknown or group.total > group.limit then
             if #group.names > 1 then
                 table.sort(group.names)
-                block(L.BASKET_UNIQUE_SHARED:format(table.concat(group.names, ", "), group.limit))
+                local names = table.concat(group.names, ", ")
+                block(L.BASKET_UNIQUE_SHARED:format(names, group.limit), "offer", names)
             elseif group.limit == 1 then
-                block(L.BASKET_UNIQUE:format(group.names[1]))
+                block(L.BASKET_UNIQUE:format(group.names[1]), "offer", group.names[1])
             else
-                block(L.BASKET_UNIQUE_LIMIT:format(group.names[1], group.limit))
+                block(L.BASKET_UNIQUE_LIMIT:format(group.names[1], group.limit), "offer", group.names[1])
             end
         end
     end
@@ -1080,8 +1081,12 @@ end
 -- for information. running: the engine requotes the rest of its own order.
 function Merchant.QuoteBasket(request, fresh, running)
     local quote = {lines = {}, totalCost = 0, count = 0, canBuy = false, slotsPending = true}
-    local function block(reason)
-        if not quote.reason then quote.reason = reason end
+    local function block(reason, kind, value, count)
+        if quote.reason then return end
+        quote.reason = reason
+        -- Only a running order can end in a report. Retain its original
+        -- figures so a later language switch can reformat the explanation.
+        if running and kind then quote.history = {kind = kind, value = value, count = count} end
     end
     if not opened then block(L.MERCHANT_IS_CLOSED); return quote end
     if type(request) ~= "table" then quote.invalid = true; block(L.INVALID_SHOPPING_LIST); return quote end
@@ -1122,14 +1127,14 @@ function Merchant.QuoteBasket(request, fresh, running)
         local name = itemLabel(offer, itemID, key)
         if not offer then
             line.problem = "gone"
-            block(L.BASKET_OFFER_GONE:format(name))
+            block(L.BASKET_OFFER_GONE:format(name), "offer", name)
         else
             local stack = offer.stackCount
             if quantity % stack ~= 0 then
                 line.problem = "pack"
                 local lower = math.floor(quantity / stack) * stack
                 block(lower == 0 and L.BASKET_SOLD_BY_ONE_CHOICE:format(name, stack, stack)
-                    or L.BASKET_SOLD_BY:format(name, stack, lower, lower + stack))
+                    or L.BASKET_SOLD_BY:format(name, stack, lower, lower + stack), "offer", name)
             else
                 line.packs = quantity / stack
                 line.cost = line.packs * offer.price
@@ -1139,10 +1144,10 @@ function Merchant.QuoteBasket(request, fresh, running)
             end
             if offer.problem then
                 line.problem = offer.problem
-                block(L.BASKET_OFFER_LINE:format(name, Merchant.OfferProblemText(offer.problem)))
+                block(L.BASKET_OFFER_LINE:format(name, Merchant.OfferProblemText(offer.problem)), "offer", name)
             elseif offer.numAvailable ~= -1 and offer.numAvailable < quantity then
                 line.problem = "stock"
-                block(L.BASKET_STOCK_LOW:format(name, offer.numAvailable))
+                block(L.BASKET_STOCK_LOW:format(name, offer.numAvailable), "stock", name, offer.numAvailable)
             elseif finiteNumber(money) and money >= offer.price and merchantRefuses(offer.index) then
                 -- Coins for at least one pack, yet refused: not a lack of money.
                 -- Named after the money check, so a real shortfall is told first.
@@ -1163,12 +1168,13 @@ function Merchant.QuoteBasket(request, fresh, running)
     if finiteNumber(money) and money >= 0 then
         quote.money = math.floor(money)
         if quote.totalCost > quote.money then
-            block(L.BASKET_MONEY_SHORT:format(Merchant.MoneyText(quote.totalCost - quote.money)))
+            local short = quote.totalCost - quote.money
+            block(L.BASKET_MONEY_SHORT:format(Merchant.MoneyText(short)), "money", short)
         end
     else
         block(L.INVENTORY_UNAVAILABLE)
     end
-    if refused then block(L.BASKET_MERCHANT_REFUSED:format(refused)) end
+    if refused then block(L.BASKET_MERCHANT_REFUSED:format(refused), "offer", refused) end
     local read, fits, unknown, newSlots, noContainerAPI, usable = pcall(bagPlan, perItem, fresh, true)
     if not read or unknown or noContainerAPI or not finiteNumber(newSlots) then
         block(L.BASKET_SPACE_PENDING)
@@ -1176,7 +1182,7 @@ function Merchant.QuoteBasket(request, fresh, running)
         quote.slotsPending, quote.newSlots = false, newSlots
         -- Shown beside the slots the basket needs; red when they do not fit.
         quote.freeSlots, quote.slotsShort = finiteNumber(usable) and usable or nil, not fits
-        if not fits then block(newSlots == 1 and L.BASKET_SPACE_SHORT_ONE or L.BASKET_SPACE_SHORT:format(newSlots)) end
+        if not fits then block(newSlots == 1 and L.BASKET_SPACE_SHORT_ONE or L.BASKET_SPACE_SHORT:format(newSlots), "space", newSlots) end
     end
     if quote.count == 0 then block(L.BASKET_EMPTY) end
     quote.canBuy = quote.reason == nil
@@ -1313,13 +1319,13 @@ end
 
 -- Ends the running basket order. A lot already sent stays pending and is
 -- still settled by delivery or timeout; it is reported to the listener.
-local function endBasket(reason)
+local function endBasket(reason, history)
     local order = basketOrder
     active, queue, cursor = false, {}, 1
     basketOrder = nil
     if not order then return false end
     order.stopReason = reason
-    tell(order, "halted", reason)
+    tell(order, "halted", reason, history)
     return true
 end
 
@@ -1349,8 +1355,9 @@ local function priceChange(order, quote)
             if current and current.key and current.itemID == line.itemID and current.stackCount == line.stackCount
                 and current.price ~= line.price and sameItemOffers(offers, line.itemID) == 1 then
                 line.replacementKey = current.key
-                return L.BASKET_PRICE_CHANGED:format(itemLabel(current, line.itemID, line.key),
-                    Merchant.MoneyText(line.price), Merchant.MoneyText(current.price))
+                local name = itemLabel(current, line.itemID, line.key)
+                return L.BASKET_PRICE_CHANGED:format(name, Merchant.MoneyText(line.price), Merchant.MoneyText(current.price)),
+                    {kind = "price", value = name, old = line.price, new = current.price}
             end
         end
     end
@@ -1359,6 +1366,11 @@ end
 local function basketTick(now)
     local order = basketOrder
     if not order then active = false; return end
+    -- Inventory reads can run a hook that stops the order, possibly followed
+    -- by another explicit order. The original tick must not spend either one.
+    local function revoked()
+        return basketOrder ~= order or not opened or not active or pending ~= nil
+    end
     if InCombatLockdown and InCombatLockdown() then endBasket(L.PURCHASES_STOPPED_COMBAT); return end
     -- PLAYER_STARTED_MOVING normally stops the order first; this read
     -- covers a missed event before any new spend.
@@ -1369,7 +1381,7 @@ local function basketTick(now)
     local guard = type(order.listener) == "table" and order.listener.guard
     if type(guard) == "function" then
         local ok, allowed, reason = pcall(guard, order)
-        if basketOrder ~= order or not active or pending then return end
+        if revoked() then return end
         -- An error is a stop with the generic reason; a refusal gives its own (or none).
         if not ok then endBasket(L.BASKET_QUOTE_CHANGED); return end
         if not allowed then endBasket(reason); return end
@@ -1387,23 +1399,36 @@ local function basketTick(now)
     -- reading: a vanished offer, a new price or pack, short stock, money or
     -- room stops here with the partial report.
     local quote = Merchant.QuoteBasket(request, true, true)
-    if not quote.canBuy then endBasket(priceChange(order, quote) or quote.reason); return end
+    if revoked() then return end
+    if not quote.canBuy then
+        local changed, history = priceChange(order, quote)
+        if not revoked() then endBasket(changed or quote.reason, history or quote.history) end
+        return
+    end
     if quote.totalCost > order.accepted - order.spent then endBasket(L.BASKET_QUOTE_CHANGED); return end
     local offer = quote.lines[line.key] and quote.lines[line.key].offer
     if not offer then endBasket(L.BASKET_QUOTE_CHANGED); return end
     local index, stack = offer.index, offer.stackCount
     local quantity = math.min(request[line.key], perOrderMaximum(index, stack))
+    if revoked() then return end
     if offer.numAvailable and offer.numAvailable > 0 then quantity = math.min(quantity, offer.numAvailable) end
     quantity = math.floor(quantity / stack) * stack
-    if quantity <= 0 then endBasket(L.BASKET_STOCK_LOW:format(itemLabel(offer, line.itemID, line.key), offer.numAvailable or 0)); return end
+    if quantity <= 0 then
+        local name, count = itemLabel(offer, line.itemID, line.key), offer.numAvailable or 0
+        endBasket(L.BASKET_STOCK_LOW:format(name, count), {kind = "stock", value = name, count = count})
+        return
+    end
     local price = offer.price * quantity / stack
     local cash = GetMoney and GetMoney()
+    if revoked() then return end
     if not finiteNumber(cash) or cash < price then
-        endBasket(L.BASKET_MONEY_SHORT:format(Merchant.MoneyText(price - (finiteNumber(cash) and cash or 0))))
+        local short = price - (finiteNumber(cash) and cash or 0)
+        endBasket(L.BASKET_MONEY_SHORT:format(Merchant.MoneyText(short)), {kind = "money", value = short})
         return
     end
     if not BuyMerchantItem then endBasket(L.PURCHASE_API_UNAVAILABLE); return end
     local before = itemCount(line.itemID)
+    if revoked() then return end
     if not finiteNumber(before) or before < 0 then endBasket(L.INVENTORY_UNAVAILABLE); return end
     -- Its payment is watched from the balance read here (lotPaid).
     pending = {itemID = line.itemID, expected = before + quantity, quantity = quantity, cost = price,
@@ -1796,7 +1821,15 @@ function Merchant.Tick(now)
     end
     if not opened or not active or now < nextBuyAt then return end
     if orderKind == "basket" then basketTick(now); return end
+    -- Capture the original queue before even the first bag read. Stop drops
+    -- that queue, including the rest of a multi-item quote. The new state
+    -- may be another active order by the time the read returns.
+    local guardedQueue, guardedPhase = queue, phaseBudget
+    local function revoked()
+        return not opened or not active or pending ~= nil or queue ~= guardedQueue or phaseBudget ~= guardedPhase
+    end
     if InCombatLockdown and InCombatLockdown() then halt(L.PURCHASES_STOPPED_COMBAT); return end
+    if revoked() then return end
     -- Checked again before each recipe order: one noted since the click.
     if natives[1] then halt(retryNativeReason()); return end
     -- A replacement merchant UI may hide Blizzard's frame while keeping the
@@ -1807,6 +1840,7 @@ function Merchant.Tick(now)
     for index = cursor, #queue do
         local request = queue[index]
         local count = itemCount(request.itemID)
+        if revoked() then return end
         if not finiteNumber(count) or count < 0 then halt(L.INVENTORY_UNAVAILABLE); return end
         local needed = math.max(0, request.requiredTarget - count)
         if needed > 0 then remainingBasket[request.itemID] = needed end
@@ -1815,6 +1849,7 @@ function Merchant.Tick(now)
     -- below consistently, including any changed merchant bundle sizes.
     local available = catalog()
     local quote = quoteBasket(remainingBasket, available, true)
+    if revoked() then return end
     if not withinApproval(approvalBudget, quote) or not withinApproval(phaseBudget, quote) then
         halt(L.BANK_OVERRIDE_CHANGED); return
     end
@@ -1822,6 +1857,7 @@ function Merchant.Tick(now)
     while queue[cursor] do
         local request = queue[cursor]
         local count = itemCount(request.itemID)
+        if revoked() then return end
         if not finiteNumber(count) then halt(L.INVENTORY_UNAVAILABLE); return end
         local remaining = request.requiredTarget - count
         if remaining <= 0 then
@@ -1834,6 +1870,7 @@ function Merchant.Tick(now)
             local rounded = split and split.firstQuantity or quote.purchaseQuantities[request.itemID]
             if not rounded or rounded <= 0 then halt(L.INVALID_SHOPPING_LIST); return end
             local maxStack = GetMerchantItemMaxStack and GetMerchantItemMaxStack(index) or info.stackCount
+            if revoked() then return end
             if not finiteNumber(maxStack) or maxStack < 1 then maxStack = info.stackCount end
             local quantity = math.min(rounded, math.max(info.stackCount, maxStack))
             if info.numAvailable > 0 then quantity = math.min(quantity, info.numAvailable) end
@@ -1844,7 +1881,9 @@ function Merchant.Tick(now)
             -- An absent answer is not evidence of insufficient funds; the live
             -- basket and this transaction's copper price are checked separately.
             local cash = GetMoney and GetMoney()
-            if not finiteNumber(cash) or cash < price or (CanAffordMerchantItem and CanAffordMerchantItem(index) == false) then
+            local unaffordable = not finiteNumber(cash) or cash < price or (CanAffordMerchantItem and CanAffordMerchantItem(index) == false)
+            if revoked() then return end
+            if unaffordable then
                 halt(L.PURCHASE_MONEY_INSUFFICIENT)
                 return
             end
@@ -1853,11 +1892,10 @@ function Merchant.Tick(now)
             -- click (bank supplies) may require its choice again. A refusal or an
             -- error stops the queue; only a new click may ask that question.
             if phaseGuard then
-                local guardedPhase = phaseBudget
                 local guardOK, allowed, reason = pcall(phaseGuard, remainingBasket, quote)
                 -- A callback may synchronously close/cancel/rearm the phase.
                 -- Its old transaction must not escape that cancellation.
-                if not opened or not active or pending or phaseBudget ~= guardedPhase then return end
+                if revoked() then return end
                 if not guardOK or not allowed then
                     halt(guardOK and reason or L.BANK_OVERRIDE_CHANGED); return
                 end
@@ -1866,6 +1904,9 @@ function Merchant.Tick(now)
             -- A changed count requires a fresh plan; an unreadable count can
             -- never become the delivery baseline.
             local before = itemCount(request.itemID)
+            -- A cast event or inventory hook can also revoke this phase in
+            -- the last count read, after the project guard has returned.
+            if revoked() then return end
             if not finiteNumber(before) or before < 0 then halt(L.INVENTORY_UNAVAILABLE); return end
             if before ~= count then return end
             -- The guard above may have run anything: an outside purchase noted

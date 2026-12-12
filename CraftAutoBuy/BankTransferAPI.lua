@@ -55,7 +55,13 @@ function Adapter.BlockReason(mode)
         if job.running or type(ns.CraftBatchActive) ~= "function" or ns.CraftBatchActive() then
             return "BANK_TRANSFER_WAIT_CRAFT_CONFIRMATION"
         end
-        if mode ~= "deposit" then return "CRAFT_CONFIRMATION_MISSING" end
+        if mode ~= "deposit" then
+            -- The words of the craft page: an ended batch whose last items are
+            -- still awaited has no missing confirmation yet.
+            local phase = ns.PendingCraftPhase and ns.PendingCraftPhase()
+            if phase == "excess" then return "CRAFT_PENDING_EXCESS" end
+            return phase == "waiting" and "CRAFT_PENDING_WAITING" or "CRAFT_CONFIRMATION_MISSING"
+        end
     elseif job and job.running then
         return "BANK_TRANSFER_CRAFTING"
     end
@@ -341,6 +347,8 @@ function Adapter.MessageText(key)
         BANK_TRANSFER_CRAFTING=L.BANK_TRANSFER_CRAFTING,
         BANK_TRANSFER_WAIT_CRAFT_CONFIRMATION=L.BANK_TRANSFER_WAIT_CRAFT_CONFIRMATION,
         CRAFT_CONFIRMATION_MISSING=L.CRAFT_CONFIRMATION_MISSING,
+        CRAFT_PENDING_WAITING=L.CRAFT_PENDING_WAITING,
+        CRAFT_PENDING_EXCESS=L.CRAFT_PENDING_EXCESS,
         BANK_TRANSFER_LOADING=L.BANK_TRANSFER_LOADING,
         BANK_TRANSFER_CURSOR=L.BANK_TRANSFER_CURSOR,
         BANK_TRANSFER_FULL=L.BANK_TRANSFER_FULL,

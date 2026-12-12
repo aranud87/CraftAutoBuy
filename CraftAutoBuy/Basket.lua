@@ -20,7 +20,9 @@ local reportVisit          -- the visit in which it ended (its report stays show
 local visit, merchantGUID  -- current merchant visit and its NPC
 local carry                -- confirmed remainder kept for one merchant NPC
 local displayed            -- quote of the last view shown to the player
+local quoteHoldUntil       -- reject the rest of a double click on a changed quote
 local refusal              -- why the last Buy click was refused
+local refusalAt            -- when the last Buy click was handled
 local keyFrame             -- Escape catcher (BasketUI)
 local renderer, deferredRenderer, focusClearer, focusOwner
 
@@ -153,13 +155,109 @@ local function parseProblem(name, why, stackCount, lower, upper)
     return L.BASKET_INVALID_QUANTITY:format(name)
 end
 
--- Anything else CraftAutoBuy is doing with the bags or the merchant.
-local function cabBusy()
+-- Seconds a cast of the player keeps the basket waiting once it has ended,
+-- while an unresolved batch was never reported stopped: a batch whose cast
+-- events CraftAutoBuy no longer recognizes (after Core's confirmation delay)
+-- still leaves a gap between two of its casts, with an idle cast bar. The
+-- gap is the client's own recast, not documented by the client code.
+local CAST_GAP = 5
+Basket.CAST_GAP = CAST_GAP
+local function clock() return GetTime and GetTime() or 0 end
+
+-- Share the observation across the Core poll, visible basket and pre-send
+-- checks. A frame stall can hide the end of a bar. Count from the first idle
+-- reading, never from a busy sample that might predate the end by seconds.
+function Basket.SampleCraftBar(pending, time, peek)
+    local idle = ns.ActionButtons and ns.ActionButtons.ProfessionCastIdle
+    local last = type(pending.lastCast) == "number" and pending.lastCast or nil
+    if type(idle) ~= "function" then return nil, last end
+    local busy = not idle()
+    if busy or pending.barObserved then
+        if not peek then
+            pending.barObserved = busy or nil
+            pending.lastCast = time
+        end
+        last = time
+    end
+    return busy, last
+end
+
+-- Why a basket must wait for the project's unresolved craft, or nil. Core
+-- keeps that craft after a batch stops, so it cannot be repeated by accident.
+-- The whole batch (the gaps between its casts included) is a craft to
+-- confirm. Then any spell on the player's cast or channel bar (unreadable
+-- included) waits for its end: it may be that batch going on.
+local function craftWait(peek)
+    local job = ns.job
+    local pending = job and job.pending
+    if not pending then return nil end
+    local time = clock()
+    -- A busy bar is noted before any other wait is returned: the batch can
+    -- still be held active (no stop reported, confirmation delay running)
+    -- while its last cast ends, and the gap below must start at the end of
+    -- that bar, not at the end of the wait that came first.
+    local busy, last = Basket.SampleCraftBar(pending, time, peek)
+    if job.running or type(ns.CraftBatchActive) ~= "function" or ns.CraftBatchActive() then
+        return L.WAIT_CRAFT_CONFIRMATION, last
+    end
+    if busy == nil then return L.WAIT_CRAFT_CONFIRMATION, last end
+    if busy then return L.BASKET_WAIT_CAST, last end
+    -- The client reported the batch stopped: a later cast is not that batch.
+    if not pending.stopped and last and time - last < CAST_GAP then return L.BASKET_WAIT_CAST_GAP, last end
+    return nil, last
+end
+function Basket.CraftWaitReason() return (craftWait()) end
+function Basket.PeekCraftWait() return craftWait(true) end
+function Basket.WaitingForCraft() return craftWait() ~= nil end
+
+-- Use the current quote when drawing and clicking, then the approved
+-- order before each send.
+local function cabBusy(basket)
     if combat() or (ns.InCombat and ns.InCombat()) then return L.BASKET_COMBAT end
     local job = ns.job
-    if job and (job.awaitingPurchase or job.pending or job.running) then return L.BASKET_BUSY end
+    if job and job.awaitingPurchase then return L.BASKET_BUSY end
     if ns.pendingStart or ns.bankConfirmation then return L.BASKET_BUSY end
     if ns.BankTransfer and ns.BankTransfer.IsBusy and ns.BankTransfer.IsBusy() then return L.BASKET_BUSY end
+    if job and job.pending then
+        local wait = craftWait()
+        if wait then return wait end
+        -- finishPending credits any later increase of this item, whatever
+        -- its source (a native purchase, mail, a trade, a lot sent before
+        -- the craft), up to the casts the game reported successful. Refuse
+        -- new orders for that item, even as one line of a larger basket.
+        -- A lot already sent may still arrive and count towards both.
+        local output = job.pending.itemID
+        if type(output) ~= "number" or not (output > 0 and output < math.huge and output == math.floor(output))
+            or not (basket and basket.lines) then
+            return L.CRAFT_CONFIRMATION_MISSING
+        end
+        for _, line in pairs(basket.lines) do
+            local id = line.itemID or (line.offer and line.offer.itemID)
+            if not id then return L.CRAFT_CONFIRMATION_MISSING end
+            -- Named as its basket line is: the merchant's name for the offer
+            -- (an order line keeps it), the item cache or its number without one.
+            -- A completed line cannot add another item. A fresh quote has
+            -- no confirmation counters and always needs the check.
+            if id == output and not (line.confirmed and line.requested and line.confirmed >= line.requested) then
+                local name = itemName(output, line.name or (line.offer and line.offer.name))
+                return L.BASKET_CRAFT_ITEM_PENDING:format(name), line
+            end
+        end
+    elseif job and job.running then return L.BASKET_BUSY end
+end
+
+-- A stop reason stays in the order's report after its cause is gone: there,
+-- a passing state is told as what happened, not as something to wait for.
+local function stopReason(reason)
+    -- A cast or the gap after it: a cast started. The craft's own wait came
+    -- back (a cast of the batch, a late item): the craft progressed.
+    if reason == L.BASKET_WAIT_CAST or reason == L.BASKET_WAIT_CAST_GAP then return L.BASKET_STOPPED_CAST end
+    if reason == L.WAIT_CRAFT_CONFIRMATION then return L.BASKET_STOPPED_CRAFT end
+    if reason == L.BASKET_COMBAT then return L.PURCHASES_STOPPED_COMBAT end
+    if reason == L.BASKET_TEXT_FOCUS then return L.BASKET_STOPPED_TEXT_FOCUS end
+    if reason == L.BASKET_NATIVE_OPEN then return L.BASKET_STOPPED_NATIVE_OPEN end
+    if reason == L.BASKET_NATIVE_PENDING or reason == L.BASKET_NATIVE_LATE then return L.BASKET_STOPPED_NATIVE_ORDER end
+    return reason
 end
 
 local function lineOf(key)
@@ -171,6 +269,31 @@ end
 
 local function lineName(line)
     return itemName(line.itemID, line.name)
+end
+
+-- A late craft event can restore a project between two merchant ticks.
+-- Its output might even arrive before the next guard. Cancel the remaining
+-- order now if it still buys that item. Keep following the lot already sent.
+function Basket.OnCraftReopened(itemID)
+    if state ~= "running" or not order or not itemID then return end
+    for _, line in ipairs(order.lines) do
+        if line.itemID == itemID and line.confirmed < line.requested then
+            order.reopenedLine = line
+            Basket.RequestStop(L.BASKET_CRAFT_ITEM_PENDING:format(lineName(line)))
+            return
+        end
+    end
+end
+
+local function historicalReason(reason, history)
+    if not history then return reason end
+    local kind, value = history.kind, history.value
+    if kind == "price" then return L.BASKET_PRICE_CHANGED:format(value, Basket.Money(history.old), Basket.Money(history.new)) end
+    if kind == "stock" then return L.BASKET_STOPPED_STOCK:format(value, history.count) end
+    if kind == "money" then return L.BASKET_STOPPED_MONEY:format(Basket.Money(value)) end
+    if kind == "space" then return L.BASKET_STOPPED_SPACE:format(value) end
+    if kind == "offer" then return L.BASKET_STOPPED_OFFER:format(value) end
+    return reason
 end
 
 -- Report lines of the last order: what was received, what is left and
@@ -210,7 +333,7 @@ local function reportLines()
         end
     end
     if state == "stopping" then
-        -- The progress line says a stop was asked; nothing is "left" yet.
+        -- The progress line shows the stop in progress. Nothing is "left" yet.
         checking("inflight")
         remaining(true, "inflight")
         return lines
@@ -226,7 +349,13 @@ local function reportLines()
     end
     -- Why it stopped belongs to the visit where this report was produced:
     -- at a later one it may be stale.
-    if report.reason and report.visit == visit then lines[#lines + 1] = report.reason end
+    if report.visit == visit then
+        if order.reopenedLine then
+            lines[#lines + 1] = L.BASKET_STOPPED_CRAFT_ITEM:format(lineName(order.reopenedLine))
+        elseif report.reason then
+            lines[#lines + 1] = historicalReason(report.reason, report.history)
+        end
+    end
     -- A released lot may still arrive: it stays "to check", with its amount,
     -- and is never counted as left to buy (the player types what to buy).
     local field = report.released and state ~= "uncertain" and "released" or "uncertain"
@@ -344,7 +473,9 @@ local function newListener()
     -- keyboard would receive Escape instead of the catcher; a native purchase
     -- in preparation would buy outside the lot tracking. Either stops here.
     function listener.guard(o)
-        if o ~= order or state ~= "running" then return false end
+        if not o or o ~= order then return false end
+        -- An order stopped between two sends still has its original refusal.
+        if state ~= "running" then return false, o.stopReason end
         -- The view left the screen (buyback tab, gamepad UI) in this very
         -- frame, before its own update stopped the order.
         if ns.BasketUI and ns.BasketUI.IsUnavailable and ns.BasketUI.IsUnavailable() then return false end
@@ -352,12 +483,19 @@ local function newListener()
         if nativePurchaseOpen() then return false, L.BASKET_NATIVE_OPEN end
         local native = nativePending()
         if native then return false, native end
+        local busy, blockedLine = cabBusy(o)
+        -- The guard's refusal ends this order. Retain the line for its
+        -- historical report just as for a stop between merchant ticks.
+        if blockedLine then o.reopenedLine = blockedLine end
+        if busy then return false, busy end
         return true
     end
-    function listener.halted(o, reason)
+    function listener.halted(o, reason, history)
         if o ~= order or state ~= "running" then return end
         disarm()
-        report = {reason = reason}
+        -- Stops from the UI, the per-lot guard and the merchant all reach
+        -- this point. Only the live refusal should still tell the player to wait.
+        report = {reason = stopReason(reason), history = history}
         for _, line in ipairs(o.lines) do
             if line.inflight > 0 then
                 state = "stopping"
@@ -446,11 +584,44 @@ local function orphanName(key)
     return itemName(itemID), itemID
 end
 
+-- Seconds a click refused for a passing cause keeps its reason at least: a
+-- reason gone in the frame after the click would never be read.
+local REFUSAL_SHOWN = 3
+Basket.REFUSAL_SHOWN = REFUSAL_SHOWN
+
+-- The character moving or another text field holding the keyboard refuse
+-- the click itself (the view derives every other reason). Once that cause
+-- is over and its reason was shown long enough, the next click may buy: the
+-- reason goes by itself, without an edit. Display only.
+local function refusalOver()
+    if refusal ~= L.BASKET_MOVING and refusal ~= L.BASKET_TEXT_FOCUS then return false end
+    if refusalAt and clock() - refusalAt < REFUSAL_SHOWN then return false end
+    if refusal == L.BASKET_MOVING then return not moving() end
+    return not foreignFocus()
+end
+Basket.RefusalOver = refusalOver
+
+local function holdingQuote()
+    return quoteHoldUntil and clock() + 0.000001 < quoteHoldUntil
+end
+
+function Basket.QuoteHoldOver()
+    return quoteHoldUntil and not holdingQuote()
+end
+
+-- Each render builds a new quote. Keep the one visible at mouse-down,
+-- before focus changes, typing or another frame can replace it.
+function Basket.CaptureBuy()
+    return {quote = displayed, visit = visit, cancelled = holdingQuote()}
+end
+
 -- Everything the panel shows, derived from the live merchant, the typed
 -- texts and the last order. display=true records the quote as the one the
 -- player sees: Buy only proceeds if a fresh quote still matches it.
 function Basket.View(fresh, display)
     local M = ns.Merchant
+    if display and Basket.QuoteHoldOver() then quoteHoldUntil = nil end
+    if refusalOver() then refusal, refusalAt = nil, nil end
     local view = {rows = {}, state = state, request = {}, problems = {}}
     local open = M and M.IsOpen and M.IsOpen()
     local offers = open and M.ListOffers and M.ListOffers() or {}
@@ -535,7 +706,7 @@ function Basket.View(fresh, display)
     view.slotsShort = state == "edit" and quote and quote.slotsShort or nil
     view.slotsPending = quote == nil or quote.slotsPending
     view.empty = next(view.request) == nil and #view.problems == 0
-    local busy = state == "edit" and (cabBusy() or (nativePurchaseOpen() and L.BASKET_NATIVE_OPEN)
+    local busy = state == "edit" and (cabBusy(quote) or (nativePurchaseOpen() and L.BASKET_NATIVE_OPEN)
         or nativePending()) or nil
     if state == "running" or state == "stopping" then
         view.reason = nil
@@ -554,13 +725,15 @@ function Basket.View(fresh, display)
         view.reason = quote.reason
     elseif busy then
         view.reason = busy
+    elseif holdingQuote() then
+        view.reason = L.BASKET_QUOTE_CHANGED
     elseif refusal ~= L.BASKET_SPACE_PENDING or view.slotsPending then
         -- The last click's refusal, unless it only said the bag reading was
         -- pending and the reading is now known.
         view.reason = refusal
     end
     view.canBuy = state == "edit" and open and not view.problems[1] and not view.empty
-        and quote ~= nil and quote.canBuy == true and not busy
+        and quote ~= nil and quote.canBuy == true and not busy and not holdingQuote()
     view.progressText = Basket.ProgressText()
     if order and report and (order.visit == visit or reportVisit == visit or state ~= "edit") then
         view.report = reportLines()
@@ -586,26 +759,35 @@ function Basket.ProgressText()
     end
 end
 
-function Basket.Buy()
-    if state ~= "edit" then return false end
+function Basket.Buy(press)
+    if state ~= "edit" or holdingQuote() then return false end
     if ns.BasketUI and ns.BasketUI.IsUnavailable and ns.BasketUI.IsUnavailable() then return false end
     -- Release the quantity fields first: the character must be able to move
     -- at once, and Escape must reach the purchase, not an edit box.
     -- What the player saw, captured before releasing the fields: releasing a
     -- field renders the view again and must not replace that quote.
     local shown = displayed
+    if press then shown = press.quote end
     if focusClearer then focusClearer() end
-    refusal = nil
+    refusal, refusalAt = nil, clock()
+    if press and (press.cancelled or press.visit ~= visit or not shown) then
+        refusal, quoteHoldUntil = L.BASKET_QUOTE_CHANGED, refusalAt + 1
+        render()
+        return false
+    end
     if moving() then refusal = L.BASKET_MOVING; render(); return false end
     if foreignFocus() then refusal = L.BASKET_TEXT_FOCUS; render(); return false end
-    if nativePurchaseOpen() then refusal = L.BASKET_NATIVE_OPEN; render(); return false end
-    local native = nativePending()
-    if native then refusal = native; render(); return false end
-    local busy = cabBusy()
-    if busy then refusal = busy; render(); return false end
+    -- A native purchase being prepared or still awaited: the view names it
+    -- for as long as it lasts (busy), never longer.
+    if nativePurchaseOpen() or nativePending() then render(); return false end
     local view = Basket.View(true, false)
     if not view.canBuy then
-        refusal = view.reason
+        -- Never pin a reason the view derives itself (combat, another
+        -- CraftAutoBuy operation, a craft awaiting its confirmation, a cast,
+        -- a native purchase, an engine lock, the quote): the render below
+        -- shows it for as long as it holds. Pinned, it would outlive its
+        -- cause beside an enabled Buy button. The fresh bag reading of this
+        -- click is the one that render reads (same frame).
         render()
         return false
     end
@@ -613,6 +795,7 @@ function Basket.Buy()
     local ok, reason, _, engineOrder = ns.Merchant.StartBasket(view.request, shown, listener)
     if not ok or not engineOrder then
         refusal = reason or L.PURCHASES_CANNOT_START
+        if refusal == L.BASKET_QUOTE_CHANGED then quoteHoldUntil = refusalAt + 1 end
         render()
         return false
     end
@@ -634,7 +817,7 @@ function Basket.RequestStop(reason, fromKey)
     if ns.Merchant.Stop then ns.Merchant.Stop("basket", reason) end
     if state == "running" then
         -- The engine no longer held this order: settle it here.
-        report = {reason = reason}
+        report = {reason = stopReason(reason)}
         finalize()
         render()
     end

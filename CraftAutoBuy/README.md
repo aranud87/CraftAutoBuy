@@ -1,7 +1,9 @@
 # CraftAutoBuy
 
-**Version 1.7.0-beta pour WoW Forever.** Nouveauté : le **panier** chez les
-marchands (voir « Panier chez les marchands »). Sur le build **71346** de
+**Version 1.7.1-beta.r3 pour WoW Forever.** Le **panier** chez les marchands
+(voir « Panier chez les marchands ») n’est plus bloqué par une fabrication
+terminée dont une confirmation manque, et un projet dans ce cas dit comment en
+sortir (voir « Arrêter ou changer de recette »). Sur le build **71346** de
 Forever 1.60.1, CAB retrouve tes recettes apprises même quand tes métiers sont
 fermés. À la mise à jour, ton catalogue reste visible pendant que CAB relit une
 fois ton grimoire pour tenir compte des recettes apprises ou oubliées. Les
@@ -23,11 +25,12 @@ Les quantités réellement achetées, y compris les lots du vendeur, sont indiqu
 pour chaque choix. **Annuler** et **Échap** ne déclenchent aucun achat.
 Après un complément, les composants bancaires restent à récupérer avant de fabriquer.
 
-Le clic sur **Acheter** conserve les quantités et le montant présentés. Si
-le vendeur augmente le prix avant le clic, vérifie le nouveau devis et clique
-à nouveau. La garantie porte sur le montant total et sur le nombre d’unités
-par article : CAB ne dépense jamais plus que le total affiché, mais ne fixe
-pas le prix de chaque unité si une offre du vendeur change pendant la visite.
+Sur les deux pages de métier, l’infobulle de **Créer** ou **Acheter** suit les
+changements de quantité et de devis sous le pointeur. Si l’action ou le devis
+changent entre l’appui et le clic, CAB peut refuser le clic. Attends une seconde
+sans cliquer et relis le détail. Un achat de recette est limité par le montant
+total et la quantité par article du devis validé. Le prix de chaque unité peut
+varier si une offre change pendant la visite.
 L’infobulle du prix détaille aussi les fournitures nécessaires aux recettes
 intermédiaires. Dans la fenêtre du métier, un changement de recette ou de
 quantité entre l’affichage et le clic demande une nouvelle validation.
@@ -461,18 +464,86 @@ nécessaire. Rejoins ensuite le lieu adapté ou récupère l'outil, puis clique 
 
 ## Arrêter ou changer de recette
 
-Pendant un lot, le bouton affiche **Arrêter** et demande son interruption au
-jeu. Les objets déjà fabriqués sont conservés. Le message « Demande de
-fabrication annulée. » concerne la demande de CAB ; si le sort ne s'arrête
-pas, utilise **Échap**.
+Pendant un lot, **Arrêter** peut demander au jeu d’interrompre l’incantation
+si CAB reconnaît celle de la recette. Une demande ne confirme pas l’arrêt.
+Si le sort continue, utilise **Échap**. Tu gardes les objets déjà fabriqués.
+
+Dans la première seconde après **Créer**, un deuxième clic peut tomber sur
+**Arrêter**. Avant le premier début signalé, le projet reste suivi. Si CAB
+reconnaît la barre de la recette, il peut demander l’arrêt en gardant le
+projet. Si le début a été signalé et que la fin manque encore, mais que la
+barre est illisible, ce clic garde le suivi sans interrompre le sort.
+Entre deux incantations ou après cette seconde, **Arrêter** peut abandonner
+le suivi sans interrompre le lot. S’il continue, appuie sur **Échap**.
 
 Pendant un achat ou une confirmation, le bouton affiche **Annuler**. Une commande
 déjà envoyée au marchand peut encore arriver. Au repos, sélectionner une autre
 recette abandonne le lot en attente sans perdre les objets déjà présents en sacs.
 
+Pendant un achat du panier, **Arrêter** vise d’abord cet achat et garde le
+projet. En combat, le clic est sans effet. Tant que l’infobulle promet de
+conserver le projet ou signale le combat, le clic ne l’abandonne pas. Le
+survol continu prolonge cette protection une seconde après le changement du
+texte. Si le pointeur sort puis revient, la marge est de 0,5 s à partir du
+changement du texte ou du départ si l’ancien texte était encore visible.
+
+Pour passer directement de **Créer** à **Acheter** ou inversement, espace les
+clics d’au moins une demi-seconde. Après **Arrêter**, **Annuler** ou un clic
+refusé pour changement de devis, attends une seconde sans cliquer avant de
+créer ou d’acheter. Une nouvelle tentative trop rapide peut prolonger cette
+attente. Une demande d’arrêt d’une incantation reconnue reste possible.
+
 Un combat, une interruption ou la fermeture du métier peut mettre un projet en
 pause. Rétablis les conditions nécessaires puis utilise le bouton d'action
 pour reprendre ; aucune reprise de fabrication ne se déclenche toute seule.
+
+Chaque fabrication d’un lot doit être confirmée deux fois : par le jeu, qui la
+signale réussie, et par ses objets arrivés dans les sacs. CraftAutoBuy ne lance
+aucune fabrication sans ton clic. Avant de proposer de reprendre un lot, il le
+garde ouvert dans ces cas :
+- une incantation de la recette a commencé sans être signalée réussie ni
+  échouée ;
+- plus d’objets de la recette sont arrivés que les succès signalés n’en
+  expliquent, courrier, banque ou échange compris (sans succès signalé, rien
+  n’est compté comme fabriqué) ;
+- un lot incomplet vient d’être signalé fini par le jeu : il reste ouvert un
+  court instant après la fin de sa dernière incantation, et un succès ou un
+  début d’incantation de la même recette arrivé dans les 30 secondes, avant
+  qu’un nouveau clic sur **Créer** soit accepté, le rouvre. Une fabrication de
+  cette recette lancée hors de CraftAutoBuy dans ce délai peut aussi compter
+  dans le projet. CAB annule alors les commandes de composants du projet qui
+  ne sont pas encore parties. Vérifie le nouveau besoin avant de racheter.
+
+Ces protections ne couvrent pas tous les cas, par exemple une fabrication dont
+le jeu n’a signalé ni le début ni la réussite, et dont les objets arrivent
+après la clôture du lot.
+
+Quand le jeu a signalé la fin du lot, la page affiche « Lot terminé. Attente des
+dernières confirmations de la fabrication… » (sans ce signal, le message de la
+fabrication reste affiché) ; si rien n’arrive dans les 45 secondes,
+« Confirmation absente. Vérifie tes sacs, puis clique sur Arrêter ou saisis
+/cab stop pour abandonner ce projet. ». Quand des objets en trop gardent le lot
+ouvert, la page affiche « Objets reçus en trop. Vérifie tes sacs, puis clique
+sur Arrêter ou saisis /cab stop pour abandonner ce projet. » dès que le jeu a
+signalé la fin du lot (sans ce signal, après les 45 secondes) ; le survol du
+statut donne leur nombre et celui des fabrications restantes. Si aucune ligne
+de statut ne l’affiche à ce moment-là (page native, fenêtre fermée), la
+discussion le dit une fois : quelques secondes après ta dernière incantation si
+le jeu a signalé la fin du lot, sinon dès les 45 secondes écoulées, même pendant
+une autre incantation.
+CraftAutoBuy ne propose pas alors de reprendre ce projet : si ces objets
+viennent d’ailleurs, abandonne-le, puis crée un nouveau projet pour les
+fabrications restantes. Pendant un achat du panier, ces messages rappellent
+d’abord qu’**Arrêter** ou /cab stop arrêterait l’achat, sans abandonner le
+projet. Rouvrir le métier ne suffit pas. Avant d’abandonner, saisis `/cab debug`.
+Il affiche les compteurs de ce lot, jusqu’à deux résumés et les 32 dernières
+entrées du journal. Si une relance est refusée, le lot qui peut encore recevoir
+un succès tardif et le dernier refus gardent chacun leur résumé.
+Fais-en une capture avant tout `/reload` et avant de relancer une fabrication,
+en faisant défiler la discussion vers le haut si tout n’y tient pas : elle aide
+à comprendre quelle confirmation a manqué, sans garantir de départager toutes
+les causes. Vérifie tes sacs avant de cliquer à nouveau sur **Créer** ou
+**Acheter**.
 
 ## Réglages et langues
 
@@ -556,6 +627,24 @@ ferme avec le marchand. Sur l’onglet **Rachat**, elle se masque et le bouton
 **Panier** est grisé.
 Le panier ne dépend d’aucun métier, d’aucune recette ni d’aucun projet : il
 sert aussi pour l’eau, la nourriture ou une recette.
+Exceptions : un achat, un transfert ou une fabrication de CraftAutoBuy en
+cours. Pendant le lot d’une fabrication lancée par CraftAutoBuy, entre deux
+objets compris, **Acheter** reste grisé (« Attente de la confirmation de la
+fabrication en cours. »). Si une confirmation manque à la fin du lot (le
+signal du jeu ou les objets reçus), le projet garde la fabrication en attente
+et ne la relance pas de lui-même. Le
+panier achète alors normalement, sauf une ligne portant sur l’objet attendu, qui
+bloque tout le panier : remets-la à 0 pour acheter le reste, ou abandonne le
+projet avec **Arrêter** ou `/cab stop`. Pendant cette attente, **Acheter** reste
+aussi grisé pendant une incantation ou une canalisation (« Attends la fin de ton
+incantation. »), et encore 5 secondes après si le jeu n’a pas signalé la fin du
+lot. Si la barre a été vue, le délai part du premier relevé libre. Quand un lot
+rouvert attend un objet encore en commande dans le panier, CAB arrête la suite
+de cet achat et vérifie le lot déjà envoyé. Tant que la fabrication attend sa confirmation, toute arrivée de l’objet
+fabriqué dans les sacs (achat dans la boutique native, courrier, échange, lot
+d’un achat arrivé en retard) compte comme une livraison de cette fabrication,
+dans la limite des fabrications que le jeu a signalées réussies. Un même
+arrivage peut donc servir aux deux vérifications. Vérifie tes sacs.
 
 Le panier liste toutes les offres du marchand, toutes pages comprises, avec le
 prix du marchand (« 25 pc les 5 », « 2 pa l’unité »). Chaque ligne commence à
@@ -609,8 +698,10 @@ l’onglet **Rachat**, le combat ou `/cab stop` arrêtent l’achat. Une zone de
 saisie qui prend le clavier (la discussion ouverte par Entrée) ou un achat
 préparé ou fait dans la boutique native l’arrêtent aussi avant le lot suivant. Un clic sur
 **Acheter** pendant que le personnage se déplace n’achète rien. Si aucun lot n’est en route, le panier redevient modifiable tout de
-suite. Sinon, il affiche « Arrêt demandé · vérification du dernier lot » et
-attend ce lot. Le bilan donne les objets reçus et le reste ; le reste est
+suite. Sinon, il affiche « Achat en cours d’arrêt · vérification du dernier lot »
+et attend ce lot. Le bilan décrit les objets reçus et le reste au moment de
+l’arrêt. Si tu modifies une quantité, relis le total actuel avant d’acheter.
+Le reste est
 proposé dans le panier chez le même marchand, et seul un nouveau clic l’achète.
 Une ligne du reste que tu modifies, même à 0, ne revient pas à la visite
 suivante.
@@ -652,7 +743,7 @@ l’infobulle. Le panier n’est pas proposé en interface manette.
 |---|---|
 | `/cab config` | Ouvre les réglages, comme `/cab` ou `/cab options`. |
 | `/cab scan` | Relit les recettes du métier que tu as ouvert. |
-| `/cab debug` | Affiche dans la discussion les versions de l’addon et du jeu, le métier, la recette sélectionnée, les compteurs du catalogue et les recettes non apprises que le jeu liste pour le métier ouvert. |
+| `/cab debug` | Affiche les versions, le métier, la recette, les compteurs du catalogue et des recettes non apprises. Après une fabrication, affiche aussi les confirmations en attente, jusqu’à deux résumés et 32 entrées. Le journal est effacé au rechargement ou à la déconnexion. |
 | `/cab vendor <ID>` | Active ou désactive le classement de l’objet comme fourniture de marchand pour ton personnage. Remplace `<ID>` par le numéro entier positif de l’objet. CAB indique le nouveau classement dans la discussion. Un autre nombre (décimal, nul, négatif ou trop grand) ne change rien et n’affiche rien. |
 
 ## Licence

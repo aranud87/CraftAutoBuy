@@ -32,6 +32,8 @@ local listInset, plainRule, contentShift, listBottom
 local BOTTOM_BASE, BOTTOM_GAP = 40, 4
 local rows = {}
 local dirty = false
+local renderedCraftWait = nil -- the craft wait reason the last render showed
+local nativeOpen = false      -- whether the last render saw a native purchase being prepared
 
 local function Basket() return ns.Basket end
 
@@ -261,6 +263,11 @@ function UI.Render()
     dirty = false
     if not panel or not panel:IsShown() then return end
     if gamepad() then panel:Hide(); return end
+    -- What this render reads, for the next frame to compare: a native
+    -- purchase taken up and dropped between two frames (around a click that
+    -- rendered it) changes nothing the frames see otherwise.
+    nativeOpen = Basket().NativePurchaseOpen() == true
+    renderedCraftWait = Basket().CraftWaitReason()
     local view = Basket().View(false, true)
     local editable = Basket().IsEditable()
     for index, rowView in ipairs(view.rows) do
@@ -561,10 +568,28 @@ local function createPanel()
     buy = CreateFrame("Button", "CraftAutoBuyBasketBuyButton", panel, "UIPanelButtonTemplate")
     buy:SetSize(140, 26)
     buy:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -10, 8)
-    buy:SetScript("OnClick", function() Basket().Buy() end)
+    local press
+    buy:HookScript("OnMouseDown", function(self, mouse)
+        if mouse and mouse ~= "LeftButton" then return end
+        press = Basket().CaptureBuy()
+        if not self:IsEnabled() then press.cancelled = true end
+    end)
+    buy:HookScript("OnMouseUp", function(self, mouse)
+        if not press or (mouse and mouse ~= "LeftButton") then return end
+        if not self:IsEnabled() or (self.IsMouseOver and not self:IsMouseOver()) then
+            press.cancelled, press.discard = true, true
+        end
+    end)
+    buy:SetScript("OnClick", function()
+        local clicked = press
+        press = nil
+        Basket().Buy(clicked)
+    end)
     panel:SetScript("OnShow", function() UI.Render() end)
-    local nativeOpen = false
     panel:SetScript("OnUpdate", function()
+        -- Releasing elsewhere can omit OnClick. A later keyboard activation
+        -- should then use its own displayed quote.
+        if press and press.discard then press = nil end
         -- Switching to the gamepad UI or to the buyback tab closes the view
         -- (a stop if it buys).
         if gamepad() or not onMerchantTab() then panel:Hide(); return end
@@ -572,6 +597,12 @@ local function createPanel()
         -- no game event says so, the view follows it frame by frame.
         local native = Basket().NativePurchaseOpen() == true
         if native ~= nativeOpen then nativeOpen, dirty = native, true end
+        -- The settling delay, a cast or the gap after it can begin or end
+        -- without another bag event or edit: follow the wait and its reason.
+        if not dirty and Basket().CraftWaitReason() ~= renderedCraftWait then dirty = true end
+        -- A click refused while the character moved or another text field
+        -- held the keyboard: no event says that cause is over.
+        if not dirty and (Basket().RefusalOver() or Basket().QuoteHoldOver()) then dirty = true end
         -- A native purchase being prepared while the basket buys (another
         -- add-on's merchant window, a key binding): stop now, not only before
         -- the next lot.
@@ -592,6 +623,7 @@ local function createPanel()
     end)
     -- Leaving the basket view while it buys is a stop, like Escape.
     panel:SetScript("OnHide", function()
+        if press then press.cancelled = true end
         clearFocus()
         hideTooltip()
         Basket().RequestStop(nil)

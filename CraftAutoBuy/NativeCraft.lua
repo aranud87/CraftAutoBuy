@@ -121,18 +121,24 @@ local function busy()
         or (ns.job and (ns.job.running or ns.job.pending or ns.job.awaitingPurchase))
 end
 
+-- This page has no status line: the Stop tooltip names what a click does.
+-- ActionButtons redraws it while the pointer rests on the button.
+local function cancelTooltip(button, title, lines)
+    GameTooltip:SetOwner(button, "ANCHOR_TOP")
+    GameTooltip:SetText(title)
+    for _, line in ipairs(lines) do GameTooltip:AddLine(line, 1, 1, 1, true) end
+    GameTooltip:Show()
+end
+
 local function showTooltip(button)
     if not GameTooltip then return end
+    if button == state.cancelButton then
+        ns.ActionButtons.ShowCancelTooltip(button)
+        return
+    end
     local reason = button.reason
     local quote = button.alternativeQuote or state.createQuote
     GameTooltip:SetOwner(button, "ANCHOR_TOP")
-    if button == state.cancelButton then
-        local pending = ns.job and ns.job.pending
-        GameTooltip:SetText(pending and L.STOP_BATCH or L.CANCEL)
-        GameTooltip:AddLine(pending and L.STOP_BATCH_HELP or L.CANCEL_OPERATION_HELP, 1, 1, 1, true)
-        GameTooltip:Show()
-        return
-    end
     if button == state.all then
         GameTooltip:SetText(L.MAX_QUANTITY)
         GameTooltip:AddLine(L.MAX_QUANTITY_HELP, 1, 1, 1, true)
@@ -159,11 +165,13 @@ local function showTooltip(button)
 end
 
 local function click()
+    if not ns.ActionButtons.AllowAction(state.create) then return end
     local intendedPurchaseOnly = state.create.buyOnly == true
     local intendedAction = state.create.actionIntent
     local rendered = state.create.clickContext
     NativeCraft.Refresh() -- Revalidate current form/stock/price before any action.
     if not state.active then
+        ns.ActionButtons.ActionRejected()
         if ns.Print then ns.Print(L.ACTION_CHANGED) end
         return
     end
@@ -174,6 +182,7 @@ local function click()
         or rendered.recipeID ~= live.recipeID or rendered.professionKey ~= live.professionKey
         or rendered.quantity ~= live.quantity or (intendedAction == "craft" and
         (rendered.stepID ~= live.stepID or rendered.batchCount ~= live.batchCount)) then
+        ns.ActionButtons.ActionRejected()
         if ns.Print then ns.Print(L.ACTION_CHANGED) end
         return
     end
@@ -185,6 +194,7 @@ local function click()
     if id ~= state.recipeID then return end
     state.quantity:ClearFocus()
     ns.StartNative(id, rendered.quantity, intendedPurchaseOnly, intendedAction, rendered)
+    ns.ActionButtons.ActionSubmitted()
 end
 
 local function selectMaximum()
@@ -268,12 +278,16 @@ function NativeCraft.Install()
     quantity:HookScript("OnEnterPressed", function(self) self:ClearFocus(); NativeCraft.Refresh() end)
     quantity:HookScript("OnEscapePressed", function(self) self:ClearFocus() end)
     create:SetScript("OnClick", click)
+    ns.ActionButtons.BindAction(create)
     all:SetScript("OnClick", selectMaximum)
     ns.ActionButtons.BindCancel(cancel)
+    ns.ActionButtons.BindCancelTooltip(cancel, cancelTooltip)
     for _, button in ipairs({create, all, cancel}) do
         if button.SetMotionScriptsWhileDisabled then button:SetMotionScriptsWhileDisabled(true) end
         button:SetScript("OnEnter", showTooltip)
-        button:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        button:SetScript("OnLeave", function(self)
+            if GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(self)) then GameTooltip:Hide() end
+        end)
     end
     if type(page.ValidateControls) == "function" then
         hooksecurefunc(page, "ValidateControls", function()
@@ -358,7 +372,7 @@ local function refresh(keepJob)
     if ns.Merchant.IsBusy() and (not ns.job or matchingJob) then state.create.reason = L.WAIT_PURCHASES_RESUME end
     state.create.bankMessage, state.create.alternativeQuote = createBank, createAlternative
     state.cancel = busy() and true or false
-    local context = ns.ActionButtons.ClickContext(id, ns.professionKey, quantity, actionPlan, ns.recipes, actionQuote)
+    local context = ns.ActionButtons.ClickContext(id, ns.professionKey, quantity, actionPlan, ns.recipes, actionQuote, plan)
     context.native = true
     state.create.clickContext = context
     state.create.craftQuantity = context.batchCount or quantity
@@ -386,6 +400,7 @@ local function refresh(keepJob)
     state.all:SetShown(multiple)
     state.cancelButton:SetShown(state.cancel)
     state.quantity:SetShown(multiple and state.visible[3])
+    ns.ActionButtons.RefreshTooltip(state.create, showTooltip)
     refreshing = false
 end
 

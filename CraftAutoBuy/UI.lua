@@ -139,7 +139,8 @@ local function tooltip(owner, title, text)
     GameTooltip:Show()
 end
 
-local function tooltipHide()
+local function tooltipHide(owner)
+    if owner and GameTooltip and GameTooltip.IsOwned and not GameTooltip:IsOwned(owner) then return end
     tooltipOwner = nil
     if GameTooltip then GameTooltip:Hide() end
 end
@@ -361,7 +362,11 @@ local function restingJobStatus(job, needsBuy)
     return unconfirmed and L.PURCHASE_UNCONFIRMED_READY_CLICK or L.PROJECT_RESUME_CLICK
 end
 
-local function actionTooltip(button, defaultHelp)
+local function costTooltip(button)
+    tooltip(button, "CraftAutoBuy", UI.CostSummary(button.quote, nil, button.plan))
+end
+
+local function actionTooltip(button)
     local function addCost(lines)
         if not button.costQuote then return end
         if button.costReason then lines[#lines + 1] = button.costReason end
@@ -375,7 +380,7 @@ local function actionTooltip(button, defaultHelp)
         return
     end
     local lines = {button.partialPurchase and L.ACTION_BUY_HERE_HELP or button.actionIntent == "buy" and L.ACTION_BUY_HELP
-        or button.actionIntent == "craft" and L.ACTION_CRAFT_HELP or defaultHelp}
+        or button.actionIntent == "craft" and L.ACTION_CRAFT_HELP or L.CATALOG_BUY_HELP}
     if button.actionIntent == "craft" and button.clickContext and button.clickContext.nextStep then
         lines[#lines + 1] = button.clickContext.nextStep
     end
@@ -696,7 +701,8 @@ function UI.Install()
     widgets.costHit:SetPoint("TOPLEFT", detail, "TOPLEFT", 20, -374)
     widgets.costHit:SetSize(302, 44)
     widgets.costHit:EnableMouse(true)
-    widgets.costHit:SetScript("OnEnter", function(self) tooltip(self, "CraftAutoBuy", UI.CostSummary(self.quote, nil, self.plan)) end)
+    widgets.costHit:SetScript("OnEnter", costTooltip)
+    widgets.costHit:HookScript("OnHide", function(self) ns.ActionButtons.RefreshTooltip(self) end)
     widgets.costHit:SetScript("OnLeave", tooltipHide)
     widgets.status = label(detail, "GameFontHighlight", 20, -420, 302, 48)
     widgets.statusHit = CreateFrame("Frame", nil, detail)
@@ -779,6 +785,7 @@ function UI.Install()
         ns.SetQuantity((ns.job and ns.job.remaining or ns.quantity or 1) + 1)
     end)
     widgets.craft = button("CraftAutoBuyCreateButton", panel, ns.ActionButtons.CraftText(1), 188, 459, -482, function(self)
+        if not ns.ActionButtons.AllowAction(self) then return end
         local purchaseOnly, needsVerification, intent, rendered = self.purchaseOnly, self.needsVerification, self.actionIntent, self.clickContext
         widgets.quantity:ClearFocus()
         if needsVerification then
@@ -786,10 +793,10 @@ function UI.Install()
             return
         end
         ns.Start(purchaseOnly == true, intent ~= "buy", intent, rendered)
+        ns.ActionButtons.ActionSubmitted()
     end)
-    widgets.craft:SetScript("OnEnter", function(self)
-        actionTooltip(self, L.CATALOG_BUY_HELP)
-    end)
+    ns.ActionButtons.BindAction(widgets.craft)
+    widgets.craft:SetScript("OnEnter", actionTooltip)
     widgets.craft:SetScript("OnLeave", tooltipHide)
     if widgets.craft.SetMotionScriptsWhileDisabled then
         widgets.craft:SetMotionScriptsWhileDisabled(true)
@@ -798,11 +805,11 @@ function UI.Install()
     widgets.cancel = button("CraftAutoBuyCancelButton", panel, L.CANCEL, 188, 459, -482, nil,
         "UIPanelButtonTemplate,InsecureActionButtonTemplate")
     ns.ActionButtons.BindCancel(widgets.cancel)
-    widgets.cancel:SetScript("OnEnter", function(self)
-        local casting = ns.job and ns.job.pending
-        tooltip(self, casting and L.STOP_BATCH or L.CANCEL,
-            casting and L.STOP_BATCH_HELP or L.CANCEL_OPERATION_HELP)
+    -- ActionButtons redraws this text while the pointer rests on the button.
+    ns.ActionButtons.BindCancelTooltip(widgets.cancel, function(self, title, lines)
+        tooltip(self, title, table.concat(lines, "\n\n"))
     end)
+    widgets.cancel:SetScript("OnEnter", function(self) ns.ActionButtons.ShowCancelTooltip(self) end)
     widgets.cancel:SetScript("OnLeave", tooltipHide)
     widgets.cancel:Hide()
     widgets.openProfession = button("CraftAutoBuyOpenProfessionButton", panel, L.CATALOG_VERIFY,
@@ -1306,7 +1313,7 @@ function UI.Render()
     widgets.craft.requirementKind = requirementKind
     local actionPlan = bankAllowed and alternativePlan or ns.plan
     widgets.craft.actionIntent = actionPlan and next(actionPlan.purchases or {}) and "buy" or "craft"
-    local clickContext = ns.ActionButtons.ClickContext(id, key, crafts, actionPlan, recipes, actionQuote)
+    local clickContext = ns.ActionButtons.ClickContext(id, key, crafts, actionPlan, recipes, actionQuote, ns.plan)
     widgets.craft.clickContext = clickContext
     widgets.craft.craftQuantity = clickContext.batchCount or crafts
     widgets.craft.costQuote = not bankMessage and not pausedInfeasible and ns.quote or nil
@@ -1381,7 +1388,12 @@ function UI.Render()
     if recipe then
         -- Keep operation messages while work is in flight. Once idle, derive
         -- instructions from the same live conditions that enable the button.
-        if not idle then status = ns.status or ""
+        -- A batch that no longer runs derives its message from live state too.
+        if not idle then
+            local pendingStatus, pendingDetail
+            if ns.PendingCraftStatus then pendingStatus, pendingDetail = ns.PendingCraftStatus() end
+            status = pendingStatus or ns.status or ""
+            if pendingDetail then statusDetail = status .. "\n\n" .. pendingDetail end
         elseif ns.plan and not ns.plan.craftable then
             status = L.PLAN_UNAVAILABLE
             if pausedInfeasible then
@@ -1452,6 +1464,8 @@ function UI.Render()
     end
     widgets.status:SetText(status)
     widgets.statusDetail = statusDetail
+    ns.ActionButtons.RefreshTooltip(widgets.craft, actionTooltip)
+    ns.ActionButtons.RefreshTooltip(widgets.costHit, costTooltip)
     -- Station proximity has no event: Core polls it against what is displayed.
     if ns.NoteRenderedReadiness then ns.NoteRenderedReadiness() end
     rendering = false
