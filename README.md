@@ -3,11 +3,71 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.5.4** adds support for Forever 1.60.1 build **71346**.
+Version **1.7.2** supports Forever 1.60.1 build **71427** (interface **16001**).
+Browse unlearned recipes, shop across merchant pages in one basket and
+resume an interrupted batch after checking the remaining quantity.
+CraftAutoBuy does not automatically start another crafting batch. If a
+confirmation is missing, check your bags before clicking Craft or Buy again.
+
+**Crafting with full bags.** CAB now recognizes a silent failure
+when the game ends the batch, the queue is empty and the counts agree.
+Free some space, review the remaining quantity and click **Craft** to resume.
+If you abandoned an uncertain batch and the number is blank, type a new
+quantity between the arrows and press **Enter**.
+
+**Merchant purchases.** If only two vials fit in your bags and the
+merchant refuses a pack of five, you can still buy water that fits in its
+own stack. CAB waits five seconds before offering those vials again.
+It also checks the quantity and payment for partial packs ordered by other
+addons. The basket waits for unresolved orders. Recipe purchases can still
+go ahead for other items when there is room and money for both orders.
+
+If a purchase stays unconfirmed, wait five seconds after the last purchase,
+check your bags and money, then use `/cab reconcile` if needed. Confirmation
+clears a hold and spends nothing. An order can still arrive later.
+Reloading clears tracking of outside purchases. A matching item gain and a
+separate payment can look like delivery.
+
+The basket adjusts to keep profession controls accessible, including when
+you have moved it. Double-click its title to restore automatic placement.
+After a price change, review the new total and wait a second before clicking.
+
+If the game selects another recipe on reopening a profession, select your
+paused recipe again. When the remaining quantity is uncertain, check your bags,
+abandon the job and enter the new quantity. Press **Enter** to confirm the
+number, then review the action before clicking. Reloading clears this safeguard. Unlearned recipe details
+disable the underlying CAB action.
+
+**Crafting and buying supplies.** On both profession pages, the tooltip follows the quantity
+while you type. If the action changes during a click, check the new quote and
+wait a second without clicking. A late craft event can cancel orders that
+haven’t been sent yet. Check for deliveries already on their way. When the
+basket shows **Stopping purchase · checking the last lot**, wait for the result.
+In the first second after **Craft**, if a cast has started and has no end
+signal yet, **Stop** keeps tracking it even if the spell bar cannot be read.
+Between casts or after that second, **Stop** may end tracking while the batch
+continues. Press Escape if needed. Capture `/cab debug` before abandoning a
+job with missing confirmations. If you have unexplained extra items, check your
+bags, abandon the job and start a new one for the amount you still need.
+
 CAB can read your learned recipes while your profession windows are closed.
-When you update on build 71346, your saved catalogue stays visible while CAB
-checks your spellbook once for recipes you have learned or forgotten. Later
+When you update on build 71427, your saved catalogue stays visible while CAB
+checks your learned recipes and their reagent requirements. Later
 logins reuse the refreshed catalogue. Earlier supported builds keep their recipe data.
+
+**Merchant basket.** At any merchant, a large window
+framed like the merchant window (without the portrait) opens beside it and lists
+every offer on every page. The **Basket** button under the merchant window
+closes or reopens it; untick **Open the basket at merchants** in the
+**CraftAutoBuy** button's menu to open it only with that button, from the next
+visit. Type how many items you want (in items, by whole
+merchant packs), check the line totals, the total and the bag slots needed and
+free, then click
+**Buy** once: CAB buys lot by lot, waits for each delivery and its payment, and stops at the
+first Escape or step. A stop with a lot on its way keeps checking that lot,
+then offers the rest at the same merchant; nothing is bought without a new
+click. Offers paid with tokens or items, or that the game asks to confirm,
+stay in the native window.
 
 When you reopen a profession, Blizzard selects the recipe. When a search is
 longer than the visible list but no longer than about 150 recipes, CraftAutoBuy
@@ -16,6 +76,18 @@ same row after crafting. A longer search, gamepad mode, or the first craft after
 opening a recipe from a link can still bring the list back to the top.
 CraftAutoBuy groups count updates for filtered recipes. Brief pauses can still
 occur during crafting, including when the search field is empty.
+
+**Unlearned recipes.** The **Filter** menu of the native recipe list starts
+with **Recipes: Learned / Unlearned**. **Learned**, the default, leaves
+Blizzard's list unchanged. **Unlearned** covers the list with the recipes of the
+open profession that you have not learned yet, as the game lists them for your
+character, without the Classic Season of Discovery recipes that the client
+still lists but Forever does not offer. Hover over an unlearned recipe to see
+its reagents, or click it to show its details in place of the recipe sheet;
+Shift-click links it in chat. Unlearned recipes cannot be crafted. The choice
+is saved per character. The filter is off in gamepad mode and for linked,
+guild or NPC professions. The reset button of the Filter menu returns to
+**Learned**.
 
 On a newer Forever **1.60.1** build with the same interface, CAB can show a
 provisional catalogue while your profession windows are closed. It displays the
@@ -63,7 +135,9 @@ for CAB to read the slot again.
 |---|---|
 | `/cab config` | Opens the settings, just like `/cab`. |
 | `/cab scan` | Rereads the recipes in your open profession window. |
-| `/cab debug` | Prints the addon and game versions, selected recipe and catalogue counts. |
+| `/cab stop` | Stops the current operation. If chat just stopped the basket, the first stop keeps the recipe project. |
+| `/cab reconcile` | Reviews an unconfirmed purchase or reserved payment. Wait five seconds after the last purchase and check your bags and money first. This does not order anything. |
+| `/cab debug` | Shows versions, selection, catalogue and unlearned recipe counts. When applicable, it also shows pending purchases, reserved money and the last observed outside purchase. After a craft, it also shows pending confirmations, up to two summaries and 32 log entries. A late success stays with the original batch even after a refused retry. Reloading or logging out clears the log. |
 | `/cab vendor <itemID>` | Toggles whether CAB treats that item as a vendor supply for this character. Enter the item's positive whole-number ID; any other number changes nothing. |
 
 [Documentation (French)](CraftAutoBuy/README.md) ·
@@ -75,12 +149,67 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. La version **1.5.4** prend en charge
-le build **71346** de Forever 1.60.1. CAB retrouve vos recettes apprises même
-quand les métiers sont fermés. À la mise à jour sur ce build, votre catalogue
-reste visible pendant que CAB relit une fois le grimoire pour tenir compte des
-recettes apprises ou oubliées. Les connexions suivantes réutilisent ce catalogue.
-Les anciens builds pris en charge conservent leurs données de recettes.
+dans **World of Warcraft: Forever**. La version stable **1.7.2** prend en
+charge le build **71427** de Forever 1.60.1 (interface **16001**). Votre
+catalogue reste visible pendant que CAB actualise en arrière-plan vos
+recettes apprises et leurs composants. Les connexions suivantes réutilisent
+ce catalogue. Les anciens builds conservent leurs données de recettes.
+
+**Fabrication avec les sacs pleins.** CAB reconnaît un échec silencieux
+quand le jeu signale la fin du lot, que la file est vide et que les comptes
+concordent. Libérez de la place, vérifiez la quantité restante et cliquez sur
+**Créer** pour reprendre. Si la quantité reste vide après un abandon incertain,
+tapez le nombre voulu entre les flèches et validez avec **Entrée**.
+
+**Achats chez le marchand.** Si le marchand refuse cinq fioles alors
+que vous ne pouvez en ranger que deux, vous pouvez encore acheter de l’eau
+qui tient dans sa propre pile. CAB attend cinq secondes avant de reproposer
+ces fioles. Il vérifie aussi la quantité reçue et le débit quand un autre
+addon commande une fraction de paquet. Le panier attend la résolution des
+commandes incertaines. Pour une recette, les autres articles restent
+accessibles si l’argent et la place suffisent pour les deux commandes.
+
+Si une commande reste en attente, attendez cinq secondes après le dernier
+achat. Vérifiez vos sacs et votre argent avant de saisir `/cab reconcile`.
+La confirmation lève une retenue sans rien dépenser. Une commande peut
+encore arriver. Un rechargement efface le suivi des achats externes.
+Un apport du même objet et une dépense indépendante peuvent imiter une livraison.
+
+Le panier dégage les commandes du métier même si vous l’avez déplacé.
+Un double clic sur son titre rétablit le placement automatique. Si le prix
+change, relisez le total et attendez une seconde avant de cliquer.
+
+Si le jeu sélectionne une autre recette à la réouverture, resélectionnez celle
+du projet en pause. Quand le reste est incertain, vérifiez vos sacs, abandonnez
+le projet puis saisissez une nouvelle quantité. Validez par **Entrée** et
+contrôlez l’action avant de cliquer. Un rechargement efface cette protection. La fiche d’une recette non apprise bloque
+l’action CAB qu’elle recouvre.
+
+**Fabrication et achat de fournitures.** Dans les deux fenêtres de métier, l’infobulle suit la
+quantité saisie. Si l’action change pendant un clic, vérifiez le nouveau devis
+et attendez une seconde sans cliquer. Un signal tardif de fabrication peut
+annuler les commandes qui ne sont pas encore parties. Vérifiez les livraisons
+en route. Si le panier indique **Achat en cours d’arrêt · vérification du dernier
+lot**, attendez le bilan. Si la barre de sort est illisible, **Arrêter** peut
+abandonner le suivi sans interrompre le sort. Appuyez sur Échap s’il continue.
+En cas de confirmation manquante, capturez `/cab debug` avant tout abandon. En
+cas d’excédent inexpliqué, vérifiez vos sacs, abandonnez le projet et créez-en
+un pour la quantité encore nécessaire.
+
+**Panier chez les marchands.** Chez n’importe
+quel marchand, une grande fenêtre au même cadre que celle du marchand (sans
+portrait) s’ouvre à côté d’elle et liste toutes les offres, toutes pages
+comprises. Le bouton **Panier** sous la fenêtre du marchand la ferme ou la
+rouvre ; décochez **Ouvrir le panier chez les marchands** dans le menu du bouton
+**CraftAutoBuy** pour ne l’ouvrir que par ce bouton, à partir de la visite
+suivante.
+Saisissez le nombre d’objets voulus (par paquets entiers du marchand), vérifiez
+les totaux, le total, les emplacements nécessaires et libres, puis cliquez une
+seule fois sur **Acheter** : CAB achète lot par lot, attend chaque livraison
+et son paiement, et s’arrête au premier Échap ou au premier pas. Un arrêt avec un lot en route
+continue de vérifier ce lot, puis propose le reste chez le même marchand ;
+rien n’est acheté sans un nouveau clic. Les offres payables en jetons ou en
+objets, ou que le jeu demande de confirmer, restent dans la fenêtre native.
 
 À la réouverture d’un métier, Blizzard sélectionne la recette. Pendant une
 recherche qui dépasse la liste visible sans excéder environ 150 recettes,
@@ -90,6 +219,20 @@ en mode manette, ou à la première fabrication qui suit l’ouverture d’une
 recette par un lien, elle peut encore revenir en haut.
 CraftAutoBuy regroupe les mises à jour des compteurs de la liste filtrée.
 De brèves saccades peuvent encore survenir pendant la fabrication, même avec la recherche vide.
+
+**Recettes non apprises.** Le menu **Filtre** de la liste native des
+recettes commence par **Recettes : Apprises / Non apprises**. **Apprises**, le
+choix par défaut, laisse la liste de Blizzard inchangée. **Non apprises**
+recouvre la liste avec les recettes du métier ouvert que vous n’avez pas encore
+apprises, telles que le jeu les indique pour votre personnage, sans les
+recettes de la Saison de la découverte de WoW Classic que le client liste encore
+mais que Forever ne propose pas. Survolez une
+recette non apprise pour voir ses composants, ou cliquez dessus pour afficher
+sa fiche à la place de celle du métier ; Maj-clic la lie dans la discussion.
+Une recette non apprise ne peut pas être fabriquée.
+Le choix est mémorisé par personnage. Le filtre est désactivé en mode manette
+et pour les métiers liés, de guilde ou de PNJ. Le bouton de réinitialisation
+du menu Filtre revient à **Apprises**.
 
 Sur un nouveau build de Forever **1.60.1** qui conserve la même interface,
 CAB peut afficher un catalogue provisoire quand vos métiers sont fermés.
@@ -133,7 +276,9 @@ emplacement. Un sac vide suffit pour que CAB puisse relire cet emplacement.
 |---|---|
 | `/cab config` | Ouvre les réglages, comme `/cab`. |
 | `/cab scan` | Relit les recettes de votre métier ouvert. |
-| `/cab debug` | Affiche les versions de l’addon et du jeu, la recette sélectionnée et les compteurs du catalogue. |
+| `/cab stop` | Arrête l’action en cours. Si l’ouverture de la discussion vient d’arrêter le panier, le premier arrêt garde le projet. |
+| `/cab reconcile` | Examine une commande ou un paiement à confirmer. Attendez cinq secondes après le dernier achat puis vérifiez vos sacs et votre argent. La confirmation ne commande rien. |
+| `/cab debug` | Affiche les versions, la sélection et les compteurs du catalogue et des recettes non apprises. Indique aussi les achats en attente, l’argent réservé et le dernier achat externe observé, le cas échéant. Après fabrication, affiche aussi les confirmations en attente, jusqu’à deux résumés et 32 entrées. Un succès tardif reste associé au lot initial même si une relance a été refusée. Le journal est effacé au rechargement ou à la déconnexion. |
 | `/cab vendor <ID>` | Active ou désactive le classement de l’objet comme fourniture de marchand pour ce personnage. Remplacez `<ID>` par le numéro entier positif de l’objet ; un autre nombre ne change rien. |
 
 GitHub reste consacré au code source, aux signalements et aux changelogs.

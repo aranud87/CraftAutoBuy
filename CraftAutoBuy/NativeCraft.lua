@@ -47,12 +47,39 @@ local function shown(frame)
     return frame and (not frame.IsShown or frame:IsShown())
 end
 
+-- ForeverRecipes 2.12 masks the native schematic without changing its
+-- selection. Read the mask on the native output icon without changing
+-- its alpha or depending on the addon's private panel.
+local function masked()
+    local page = state and state.page
+    if not page or type(ForeverRecipes) ~= "table" or ForeverRecipes.page ~= page then return false end
+    local form = page.SchematicForm
+    local icon = form and form.OutputIcon
+    if not icon or not icon.GetAlpha then return false end
+    local ok, alpha = pcall(icon.GetAlpha, icon)
+    return ok and not (issecretvalue and issecretvalue(alpha)) and alpha == 0
+end
+
+local function canSyncMask(page)
+    return type(ForeverRecipes) == "table" and ForeverRecipes.page == page
+        and not (ns.InCombat and ns.InCombat()) and not (InCombatLockdown and InCombatLockdown())
+end
+
+function NativeCraft.ActionCovered()
+    local filter = ns.NativeRecipeFilter
+    return (filter and filter.CoversNativeRecipe and filter.CoversNativeRecipe()) or masked()
+end
+
 local function setText(button, value)
     if button.SetTextToFit then button:SetTextToFit(value) else button:SetText(value) end
 end
 
 local function captureVisibility()
-    for index, original in ipairs(state.originals) do state.visible[index] = shown(original) end
+    if masked() then return end -- Ignore another addon's temporary Hide calls.
+    for index, original in ipairs(state.originals) do
+        state.visible[index] = state.reshown[index] or shown(original)
+        state.reshown[index] = nil
+    end
 end
 
 local function restore()
@@ -60,10 +87,14 @@ local function restore()
     for _, control in ipairs(state.controls) do control:Hide() end
     if state.active then
         state.active = false
+        local covered = masked()
         for index, original in ipairs(state.originals) do
-            if state.visible[index] then original:Show() else original:Hide() end
+            if not covered and (state.visible[index] or state.reshown[index]) then original:Show() else original:Hide() end
+            state.reshown[index] = nil
         end
     end
+    ns.ActionButtons.RequireQuantity(state.quantity, nil, nil)
+    state.overrideQuantity = nil
     state.recipeID, state.createQuote, state.allQuote = nil, nil, nil
 end
 
@@ -121,15 +152,30 @@ local function busy()
         or (ns.job and (ns.job.running or ns.job.pending or ns.job.awaitingPurchase))
 end
 
+-- This page has no status line: the Stop tooltip names what a click does.
+-- ActionButtons redraws it while the pointer rests on the button.
+local function cancelTooltip(button, title, lines)
+    GameTooltip:SetOwner(button, "ANCHOR_TOP")
+    GameTooltip:SetText(title)
+    if state.selectionConflict and button.cabCancelShown and button.cabCancelShown.announced == "operation" then
+        GameTooltip:AddLine(L.PROJECT_PAUSED_SELECTION, 1, .82, 0, true)
+    end
+    for _, line in ipairs(lines) do GameTooltip:AddLine(line, 1, 1, 1, true) end
+    GameTooltip:Show()
+end
+
 local function showTooltip(button)
     if not GameTooltip then return end
+    if button == state.cancelButton then
+        ns.ActionButtons.ShowCancelTooltip(button)
+        return
+    end
     local reason = button.reason
     local quote = button.alternativeQuote or state.createQuote
     GameTooltip:SetOwner(button, "ANCHOR_TOP")
-    if button == state.cancelButton then
-        local pending = ns.job and ns.job.pending
-        GameTooltip:SetText(pending and L.STOP_BATCH or L.CANCEL)
-        GameTooltip:AddLine(pending and L.STOP_BATCH_HELP or L.CANCEL_OPERATION_HELP, 1, 1, 1, true)
+    if state.quantity.choiceID then
+        GameTooltip:SetText(L.ACTION_CRAFT)
+        GameTooltip:AddLine(L.CHOOSE_QUANTITY_AGAIN, 1, .82, 0, true)
         GameTooltip:Show()
         return
     end
@@ -142,6 +188,9 @@ local function showTooltip(button)
     local buying = button.actionIntent == "buy"
     GameTooltip:SetText(button.partialPurchase and L.ACTION_BUY_HERE or buying and L.ACTION_BUY or ns.ActionButtons.CraftText(button.craftQuantity))
     GameTooltip:AddLine(button.partialPurchase and L.ACTION_BUY_HERE_HELP or buying and L.ACTION_BUY_HELP or L.ACTION_CRAFT_HELP, 1, 1, 1, true)
+    if buying and button.clickContext then
+        GameTooltip:AddLine(L.BUY_FOR_CRAFTS:format(button.clickContext.quantity), 1, 1, 1, true)
+    end
     if not buying and button.clickContext and button.clickContext.nextStep then
         GameTooltip:AddLine(button.clickContext.nextStep, 1, 1, 1, true)
     end
@@ -159,11 +208,18 @@ local function showTooltip(button)
 end
 
 local function click()
+    if NativeCraft.ActionCovered() then
+        state.create.cabPress = nil
+        if ns.Print then ns.Print(L.ACTION_COVERED) end
+        return
+    end
+    if not ns.ActionButtons.AllowAction(state.create) then return end
     local intendedPurchaseOnly = state.create.buyOnly == true
     local intendedAction = state.create.actionIntent
     local rendered = state.create.clickContext
     NativeCraft.Refresh() -- Revalidate current form/stock/price before any action.
     if not state.active then
+        ns.ActionButtons.ActionRejected()
         if ns.Print then ns.Print(L.ACTION_CHANGED) end
         return
     end
@@ -174,6 +230,7 @@ local function click()
         or rendered.recipeID ~= live.recipeID or rendered.professionKey ~= live.professionKey
         or rendered.quantity ~= live.quantity or (intendedAction == "craft" and
         (rendered.stepID ~= live.stepID or rendered.batchCount ~= live.batchCount)) then
+        ns.ActionButtons.ActionRejected()
         if ns.Print then ns.Print(L.ACTION_CHANGED) end
         return
     end
@@ -185,18 +242,20 @@ local function click()
     if id ~= state.recipeID then return end
     state.quantity:ClearFocus()
     ns.StartNative(id, rendered.quantity, intendedPurchaseOnly, intendedAction, rendered)
+    ns.ActionButtons.ActionSubmitted()
 end
 
 local function selectMaximum()
+    if NativeCraft.ActionCovered() then return end
     NativeCraft.Refresh()
-    if not state.active or not state.all:IsEnabled() then return end
+    if not state.active or not state.all:IsEnabled() or NativeCraft.ActionCovered() then return end
     state.quantity:ClearFocus()
     state.quantity:SetValue(state.maximum)
     NativeCraft.Refresh()
 end
 
 function NativeCraft.GetQuantity(recipeID)
-    if not state or not state.active or state.recipeID ~= recipeID or ns.catalogueActive
+    if not state or not state.active or state.quantity.choiceID or state.recipeID ~= recipeID or ns.catalogueActive
         or ns.API.SelectedRecipeID() ~= recipeID then return nil end
     return clamp(state.quantity:GetValue())
 end
@@ -210,7 +269,7 @@ function NativeCraft.Install()
     local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
     if not page or not page.CreateButton or not page.CreateAllButton or not page.CreateMultipleInputBox
         or not hooksecurefunc or not ns.API then return false end
-    state = {page = page, active = false, visible = {},
+    state = {page = page, active = false, visible = {}, reshown = {},
         originals = {page.CreateButton, page.CreateAllButton, page.CreateMultipleInputBox}}
     local template = page.GetButtonTemplate and page:GetButtonTemplate() or "UIPanelButtonTemplate"
     local create = CreateFrame("Button", "CraftAutoBuyNativeCreateButton", page, template)
@@ -248,11 +307,29 @@ function NativeCraft.Install()
     quantity.highlightIfInputExceedsRange = true
     quantity:SetMinMaxValues(1, 1000)
     quantity:SetValue(1)
+    -- Only the CAB-owned spinner. Arrows, wheel and repeat clicks all
+    -- eventually call SetValue. Do not let them write a number which
+    -- would look actionable but is not an explicit edit.
+    local setValue = quantity.SetValue
+    quantity.SetValue = function(self, value)
+        if not self.choiceID then return setValue(self, value) end
+    end
+    -- The spinner normally clamps empty or invalid input to one. In the
+    -- explicit-choice state leave the user's text intact until Enter instead.
+    local spinnerChanged = quantity.GetScript and quantity:GetScript("OnTextChanged")
+    quantity:SetScript("OnTextChanged", function(self, userInput)
+        if self.choiceID then ns.ActionButtons.ReadChoice(self, userInput)
+        elseif spinnerChanged then spinnerChanged(self, userInput) end
+    end)
+    quantity:HookScript("OnEditFocusLost", function(self)
+        if self.choiceID then self.typedChoice = nil; self:SetText("") end
+    end)
     quantity:SetOnValueChangedCallback(function()
         -- Forever's NumericInputSpinner invokes this after updating currentValue
         -- for both keyboard input and arrow SetValue calls. Avoid observing the
         -- nested OnTextChanged events generated by SetNumber.
-        if not refreshing then
+        if not refreshing and not quantity.choiceID then
+            state.overrideQuantity = nil
             local job = ns.job
             if job and state.active and job.recipeID == current()
                 and job.professionKey == ns.professionKey and not busy()
@@ -265,15 +342,28 @@ function NativeCraft.Install()
             if ns.NativeUI and ns.NativeUI.Refresh then ns.NativeUI.Refresh() end
         end
     end)
-    quantity:HookScript("OnEnterPressed", function(self) self:ClearFocus(); NativeCraft.Refresh() end)
+    quantity:HookScript("OnEnterPressed", function(self)
+        if self.choiceID then
+            if NativeCraft.ActionCovered() or self.choiceID ~= current() then self:ClearFocus(); return end
+            local chosen = ns.ActionButtons.SubmitChoice(self, state.multiple and 1000 or 1)
+            if not chosen then return end
+            state.overrideQuantity = chosen
+        end
+        self:ClearFocus()
+        NativeCraft.Refresh()
+    end)
     quantity:HookScript("OnEscapePressed", function(self) self:ClearFocus() end)
     create:SetScript("OnClick", click)
+    ns.ActionButtons.BindAction(create)
     all:SetScript("OnClick", selectMaximum)
     ns.ActionButtons.BindCancel(cancel)
+    ns.ActionButtons.BindCancelTooltip(cancel, cancelTooltip)
     for _, button in ipairs({create, all, cancel}) do
         if button.SetMotionScriptsWhileDisabled then button:SetMotionScriptsWhileDisabled(true) end
         button:SetScript("OnEnter", showTooltip)
-        button:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        button:SetScript("OnLeave", function(self)
+            if GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(self)) then GameTooltip:Hide() end
+        end)
     end
     if type(page.ValidateControls) == "function" then
         hooksecurefunc(page, "ValidateControls", function()
@@ -284,6 +374,29 @@ function NativeCraft.Install()
     end
     local form = page.SchematicForm
     if form and type(form.Init) == "function" then hooksecurefunc(form, "Init", NativeCraft.Refresh) end
+    -- ForeverRecipes can load later. Its mask has no Blizzard event. Catch
+    -- the transition in the same frame when this method can be post-hooked.
+    -- A failed hook still leaves both the click checks and the periodic check.
+    local icon = form and form.OutputIcon
+    if icon and type(icon.SetAlpha) == "function" then
+        pcall(hooksecurefunc, icon, "SetAlpha", function()
+            if canSyncMask(page) then NativeCraft.CheckCover() end
+        end)
+    end
+    -- ForeverRecipes can show native controls after ValidateControls returns.
+    -- Remember their intended visibility for restore, without exposing a
+    -- second set of actions while the replacements own the same area.
+    for index, original in ipairs(state.originals) do
+        original:HookScript("OnShow", function(self)
+            if state.active and not refreshing and canSyncMask(page) then
+                state.visible[index], state.reshown[index] = true, true
+                self:Hide()
+                -- On first open under a mask, there was no native visibility
+                -- to capture. The unmask can precede this final Show call.
+                if index == 3 and state.multiple and not masked() then state.quantity:Show() end
+            end
+        end)
+    end
     page:HookScript("OnShow", NativeCraft.Refresh)
     page:HookScript("OnHide", restore)
     return true
@@ -295,7 +408,8 @@ local function refresh(keepJob)
     refreshing = true
     local id, recipe = current()
     if not id then restore(); refreshing = false; return end
-    if not keepJob and ns.job and not busy() and (ns.job.recipeID ~= id or ns.job.professionKey ~= ns.professionKey) then
+    local conflict = ns.PausedSelectionConflict and ns.PausedSelectionConflict(id, ns.professionKey)
+    if not conflict and not keepJob and ns.job and not busy() and (ns.job.recipeID ~= id or ns.job.professionKey ~= ns.professionKey) then
         -- A different native selection abandons a resting project. No cast or
         -- purchase is in flight here, so this never invokes a stop action.
         ns.Cancel()
@@ -303,6 +417,9 @@ local function refresh(keepJob)
         if not id then restore(); refreshing = false; return end
     end
     if not recipe or recipe.supported == false or recipe.hasOptionalSlots then restore(); refreshing = false; return end
+    local choice = ns.QuantityChoiceRequired and ns.QuantityChoiceRequired(id, ns.professionKey)
+    state.selectionConflict, state.masked = conflict, masked()
+    if state.masked and state.quantity:HasFocus() then state.quantity:ClearFocus() end
     local matchingJob = ns.job and ns.job.recipeID == id and ns.job.professionKey == ns.professionKey
     local matchingStart = ns.pendingStart and ns.pendingStart.recipeID == id
         and ns.pendingStart.professionKey == ns.professionKey
@@ -315,17 +432,35 @@ local function refresh(keepJob)
     else inventory, unknown = ns.API.Inventory(ns.recipes); bank = {} end
     local limits = ns.API.RecipeLimits and ns.API.RecipeLimits(ns.professionKey)
     local maximum, maximumPlan = ns.Planner.MaxCrafts(ns.recipes, inventory, ns.vendorItems, id, 1000, bank, limits)
-    if maximum == 0 and not matchingJob then restore(); refreshing = false; return end
+    if maximum == 0 and not matchingJob and not choice and not conflict then restore(); refreshing = false; return end
 
     local changed = not state.active or state.recipeID ~= id
     if not state.active then captureVisibility() end
     local multiple = recipe.canCreateMultiple ~= false
+    state.multiple = multiple
+    local remaining, token
+    if ns.AbandonedQuantity then remaining, token = ns.AbandonedQuantity(id, ns.professionKey) end
+    if changed or matchingJob or choice then state.overrideQuantity = nil end
+    if remaining and (changed or token ~= state.abandoned) then state.overrideQuantity = remaining end
+    state.abandoned = token
+    ns.ActionButtons.RequireQuantity(state.quantity, choice and id or nil, choice and ns.professionKey or nil)
     local quantity = changed and state.originals[3]:GetValue() or state.quantity:GetValue()
     if matchingJob then quantity = ns.job.remaining end
     quantity = multiple and clamp(quantity, math.max(maximum, 1)) or 1
+    if multiple and state.overrideQuantity then quantity = state.overrideQuantity end
     if matchingJob then quantity = clamp(ns.job.remaining) end
-    state.quantity:SetMinMaxValues(1, math.max(maximum, quantity, 1))
-    if not state.quantity:HasFocus() or changed then state.quantity:SetValue(quantity) end
+    if choice then
+        -- Changing the spinner limits can clamp the previous value and
+        -- replace text still being typed. Apply them only after Enter.
+        if not state.quantity:HasFocus() then state.quantity:SetText("") end
+    else
+        state.quantity:SetMinMaxValues(1, math.max(maximum, quantity, 1))
+        if not state.quantity:HasFocus() or changed then
+            state.quantity:SetValue(quantity)
+            -- SetValue does not update text if the committed value was unchanged.
+            if state.quantity.GetText and state.quantity:GetText() == "" then state.quantity:SetText(tostring(quantity)) end
+        end
+    end
     state.active, state.recipeID, state.maximum = true, id, maximum
     for _, original in ipairs(state.originals) do original:Hide() end
 
@@ -356,13 +491,15 @@ local function refresh(keepJob)
     state.create.reason = buyOnly and not canCreate and createReason or (not ready and reason or createReason)
     -- An unacknowledged purchase disables the action: explain why in its tooltip.
     if ns.Merchant.IsBusy() and (not ns.job or matchingJob) then state.create.reason = L.WAIT_PURCHASES_RESUME end
+    if choice then state.create.reason = L.CHOOSE_QUANTITY_AGAIN end
+    if state.masked then state.create.reason = L.ACTION_COVERED end
     state.create.bankMessage, state.create.alternativeQuote = createBank, createAlternative
-    state.cancel = busy() and true or false
-    local context = ns.ActionButtons.ClickContext(id, ns.professionKey, quantity, actionPlan, ns.recipes, actionQuote)
+    state.cancel = (busy() or conflict) and true or false
+    local context = ns.ActionButtons.ClickContext(id, ns.professionKey, quantity, actionPlan, ns.recipes, actionQuote, plan)
     context.native = true
     state.create.clickContext = context
     state.create.craftQuantity = context.batchCount or quantity
-    local actionText = partialPurchase and L.ACTION_BUY_HERE or state.create.actionIntent == "buy" and L.ACTION_BUY or ns.ActionButtons.CraftText(state.create.craftQuantity)
+    local actionText = choice and L.ACTION_CRAFT or partialPurchase and L.ACTION_BUY_HERE or state.create.actionIntent == "buy" and L.ACTION_BUY or ns.ActionButtons.CraftText(state.create.craftQuantity)
     local cancelText = ns.job and ns.job.pending and L.STOP_BATCH or L.CANCEL
     if ns.UI and ns.UI.FitActionButton then
         ns.UI.FitActionButton(state.all, L.MAX_QUANTITY, 64, 40)
@@ -378,19 +515,33 @@ local function refresh(keepJob)
     else
         setText(state.create, actionText); setText(state.all, L.MAX_QUANTITY); setText(state.cancelButton, cancelText)
     end
-    state.create:SetEnabled((ready or buyOnly) and canCreate and idle or false)
-    state.all:SetEnabled(canEdit and multiple and maximum > 0 or false)
+    state.create:SetEnabled(not choice and not state.masked and (ready or buyOnly) and canCreate and idle or false)
+    state.all:SetEnabled(not choice and not state.masked and canEdit and multiple and maximum > 0 or false)
     state.cancelButton:SetEnabled(state.cancel)
-    state.quantity:SetEnabled(canEdit and multiple or false)
+    state.quantity:SetEnabled(not state.masked and canEdit and (multiple or choice) or false)
+    if choice then
+        if state.quantity.IncrementButton then state.quantity.IncrementButton:SetEnabled(false) end
+        if state.quantity.DecrementButton then state.quantity.DecrementButton:SetEnabled(false) end
+    end
+    local wheel = state.quantity.MouseWheelCatcher
+    if wheel and wheel.EnableMouseWheel then wheel:EnableMouseWheel(not choice) end
+    ns.ActionButtons.TrackStop(state.create, state.cancelButton, state.cancel and ns.job and ns.job.pending)
     state.create:SetShown(not state.cancel)
     state.all:SetShown(multiple)
     state.cancelButton:SetShown(state.cancel)
-    state.quantity:SetShown(multiple and state.visible[3])
+    state.quantity:SetShown(choice or (multiple and state.visible[3]))
+    ns.ActionButtons.RefreshTooltip(state.create, showTooltip)
     refreshing = false
 end
 
 function NativeCraft.Refresh()
     refresh(false)
+end
+
+-- A third-party sheet can appear or close without an event from Blizzard.
+-- Core polls at 5 Hz. Rebuild only on transitions; clicks check immediately.
+function NativeCraft.CheckCover()
+    if state and state.active and state.masked ~= masked() then refresh(true) end
 end
 
 if ns.Locale and ns.Locale.OnChanged then

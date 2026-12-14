@@ -76,6 +76,7 @@ local function restoreInput()
         if restoreStock then restoreStock(); restoreStock = nil end
         if ns.NativeCraft then ns.NativeCraft.Refresh() end
         if ns.NativeUI then ns.NativeUI.Refresh() end
+        if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Refresh() end
         -- Gamepad focus stays with Blizzard's own secure transition code:
         -- SmartNavigation refuses a selection placed from addon code and shows
         -- "Interface action failed because of an AddOn".
@@ -248,6 +249,9 @@ function Sidebar.Install()
             if ns.CancelBankConfirmation then ns.CancelBankConfirmation() end
             Sidebar.RequestNativeRestore(true)
             Sidebar.Refresh()
+            -- The unlearned panel and sheet are CAB frames: follow the switch
+            -- at once, in combat too, instead of waiting for the restore.
+            if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Refresh() end
         end)
         inputRegistered = true
     end

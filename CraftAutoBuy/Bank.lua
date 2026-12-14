@@ -154,6 +154,13 @@ local function finishConfirmation(data, accepted)
     if not data or data.finished then return end
     data.finished = true
     if pendingConfirmation == data then pendingConfirmation = nil end
+    -- An approval opened before another recipe sheet appeared must not
+    -- bypass the native action guard. Cancel through the ordinary callback.
+    if accepted and not ns.catalogueActive and ns.NativeCraft and ns.NativeCraft.ActionCovered
+        and ns.NativeCraft.ActionCovered() then
+        accepted = false
+        if ns.Print then ns.Print(L.ACTION_COVERED) end
+    end
     local callback
     if accepted == "complement" then callback = data.onComplement
     elseif accepted then callback = data.onAccept else callback = data.onCancel end

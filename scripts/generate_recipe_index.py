@@ -21,7 +21,12 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.60.1.71309"
 BUILD = 71309
-LATEST_VERSION = "1.60.1.71346"
+LATEST_VERSION = "1.60.1.71427"
+# Separate cache identities even when candidate IDs are unchanged.
+PATCH_CONFIGS = {
+    "1.60.1.71346": "c92e92629e8cc3b3e5c28db0b6429cc4",
+    LATEST_VERSION: "8ef148828ac83e009f604e5db1c4eddb",
+}
 INTERFACE = 16001
 SCHEMA = 1
 COMPATIBLE_VERSIONS = ("1.60.1.71139",)
@@ -29,7 +34,8 @@ PREVIOUS_VERSION = "1.60.1.70938"
 PREVIOUS_ALIASES = ("1.60.1.71037", "1.60.1.71091")
 # Evidence for the client gate is independent of the DB2 hashes.
 CLIENT_INTERFACE_EVIDENCE = {
-    LATEST_VERSION: "Forever client SavedVariables, 2026-12-09: five CraftAutoBuy provisional reads stored clientBuild 71346 and interface 16001 from GetBuildInfo().",
+    LATEST_VERSION: 'Player /dump GetBuildInfo(), 2026-12-14: [1]="1.60.1", [2]="71427", [3]="Dec 10 2026", [4]=16001',
+    "1.60.1.71346": "Forever client SavedVariables, 2026-12-09: five CraftAutoBuy provisional reads stored clientBuild 71346 and interface 16001 from GetBuildInfo().",
     "1.60.1.71139": "CraftAutoBuy client SavedVariables: nativeBuild 71139 and nativeInterface 16001",
     "1.60.1.71309": 'In-game /dump GetBuildInfo(): [1]="1.60.1", [2]="71309", [3]="Dec  4 2026", [4]=16001',
 }
@@ -54,7 +60,7 @@ PREVIOUS_SOURCE_HASHES = {
 
 
 def source_hashes(version):
-    if version == LATEST_VERSION:
+    if version in PATCH_CONFIGS:
         # Wago renamed the two CharacterPoints columns. Pin the original bytes.
         return {**SOURCE_HASHES, "SkillLineAbility": "01be997e6dbf1c4d897477a734d58c186d85a917ea1976cdfcd2cb07e715205e"}
     if version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES):
@@ -64,7 +70,7 @@ def source_hashes(version):
 
 def accepts_build(version):
     return version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES) or (
-        version in (VERSION, LATEST_VERSION, *COMPATIBLE_VERSIONS) and version in CLIENT_INTERFACE_EVIDENCE)
+        version in (VERSION, *PATCH_CONFIGS, *COMPATIBLE_VERSIONS) and version in CLIENT_INTERFACE_EVIDENCE)
 
 
 # The twelve primary/secondary professions present in this Forever build.
@@ -275,16 +281,19 @@ def render_lua(recipes, parents, previous_recipes, previous_parents):
     ])
     lines.extend(render_profile("local current", VERSION, COMPATIBLE_VERSIONS, recipes, parents,
                                 (previous_recipes, previous_parents)))
-    build = int(LATEST_VERSION.rsplit(".", 1)[1])
-    lines.extend([
-        "-- Share identical candidates, but recheck learned spells across this patch.",
-        "local latest = {",
-        f"    schema = {SCHEMA}, interface = {INTERFACE}, build = {build}, firstBuild = {build},",
-        f'    version = "{LATEST_VERSION}", buildVerified = {str(accepts_build(LATEST_VERSION)).lower()},',
-        "    professions = current.professions, parents = current.parents,",
-        "}",
-        "ns.RecipeIndexes = {previous = ns.RecipeIndex, current = current, latest = latest}", "",
-    ])
+    lines.append("local patches = {")
+    for version in sorted(PATCH_CONFIGS, key=lambda v: int(v.rsplit(".", 1)[1]), reverse=True):
+        if not accepts_build(version):
+            continue  # DB2 evidence alone does not establish client compatibility.
+        build = int(version.rsplit(".", 1)[1])
+        lines.extend([
+            "    {",
+            f"        schema = {SCHEMA}, interface = {INTERFACE}, build = {build}, firstBuild = {build},",
+            f'        version = "{version}", buildVerified = true,',
+            "        professions = current.professions, parents = current.parents,",
+            "    },",
+        ])
+    lines.extend(["}", "ns.RecipeIndexes = {previous = ns.RecipeIndex, current = current, patches = patches}", ""])
     return "\n".join(lines).encode("utf-8")
 
 
@@ -293,7 +302,7 @@ def source_evidence(table, version, data):
             "bytes": len(data), "rows": len(source_rows(table, data))}
 
 
-def manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua, previous_blobs, previous_index, latest_blobs):
+def manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua, previous_blobs, previous_index, patch_blobs):
     return {
         "schema": SCHEMA, "interface": INTERFACE, "build": BUILD, "version": VERSION,
         "client_interface_evidence": CLIENT_INTERFACE_EVIDENCE,
@@ -306,11 +315,13 @@ def manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua, prev
             "backgroundBuild 71309 and a nonempty recipe list."
         ),
         "identical_source_versions": list(COMPATIBLE_VERSIONS),
-        "latest_index": {
-            "version": LATEST_VERSION, "same_candidates_as": VERSION,
-            "blizzard_build_config": "c92e92629e8cc3b3e5c28db0b6429cc4",
-            "client_interface_confirmed": accepts_build(LATEST_VERSION),
-            "sources": {table: source_evidence(table, LATEST_VERSION, data) for table, data in latest_blobs.items()},
+        "patch_indexes": {
+            version: {
+                "same_candidates_as": VERSION,
+                "blizzard_build_config": PATCH_CONFIGS[version],
+                "client_interface_confirmed": accepts_build(version),
+                "sources": {table: source_evidence(table, version, data) for table, data in blobs_by_version.items()},
+            } for version, blobs_by_version in patch_blobs.items()
         },
         "compatible_sources": {
             version: {table: source_evidence(table, version, data) for table, data in sources.items()}
@@ -363,7 +374,7 @@ def verify_target(version, interface, directory, baseline, fetch=False):
         if data != expected:
             differences.append(table)
     accepted = accepts_build(version)
-    pinned = version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES, VERSION, *COMPATIBLE_VERSIONS, LATEST_VERSION)
+    pinned = version in (PREVIOUS_VERSION, *PREVIOUS_ALIASES, VERSION, *COMPATIBLE_VERSIONS, *PATCH_CONFIGS)
     pins = source_hashes(version) if pinned else {}
     for table, evidence in sources.items():
         evidence["build_sha256"] = pins.get(table)
@@ -416,12 +427,14 @@ def main(argv=None):
         previous_blobs[version] = load_sources(args.source_dir, offline, version)[1]
     previous_recipes, previous_parents, _ = build_index(previous_rows)
     recipes, parents, details = build_index(rows)
-    latest_rows, latest_blobs = load_sources(args.source_dir, offline, LATEST_VERSION)
-    if build_index(latest_rows)[:2] != (recipes, parents):
-        raise ValueError(f"{LATEST_VERSION} requires its own candidates or parent relations")
+    patch_blobs = {}
+    for version in PATCH_CONFIGS:
+        patch_rows, patch_blobs[version] = load_sources(args.source_dir, offline, version)
+        if build_index(patch_rows)[:2] != (recipes, parents):
+            raise ValueError(f"{version} requires its own candidates or parent relations")
     lua = render_lua(recipes, parents, previous_recipes, previous_parents)
     metadata = manifest(rows, blobs, compatible_blobs, recipes, parents, details, lua,
-                        previous_blobs, (previous_recipes, previous_parents), latest_blobs)
+                        previous_blobs, (previous_recipes, previous_parents), patch_blobs)
     encoded = (json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     metadata_path = args.source_dir / "manifest.json"
     if args.check:
@@ -430,7 +443,7 @@ def main(argv=None):
                 raise ValueError(f"Generated output differs: {path}")
     else:
         args.source_dir.mkdir(parents=True, exist_ok=True)
-        for version, sources in {VERSION: blobs, **compatible_blobs, **previous_blobs, LATEST_VERSION: latest_blobs}.items():
+        for version, sources in {VERSION: blobs, **compatible_blobs, **previous_blobs, **patch_blobs}.items():
             for table, data in sources.items():
                 (args.source_dir / f"{table}-{version}.csv").write_bytes(data)
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -459,7 +472,7 @@ def main(argv=None):
         if args.interface != INTERFACE:
             raise ValueError(f"Interface {args.interface} has not been validated for this index ({INTERFACE})")
         if not target["index_accepts_build"]:
-            raise ValueError("Identical sources: the target alias requires independent client interface evidence before release")
+            raise ValueError("The target alias requires independent client interface evidence before release")
         print(f"Client gate accepts build {args.verify_target} with supplied interface {args.interface}")
     return 0
 

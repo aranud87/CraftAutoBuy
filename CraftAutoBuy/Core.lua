@@ -27,6 +27,12 @@ local learnVendors
 local readinessSnapshot
 local initialized = false
 local quantityRecipeID, quantityProfessionKey
+-- Uncertain abandonments require a new user choice for this recipe, even
+-- across page switches. Neither a refresh nor StartNative's own SetQuantity
+-- constitutes that choice. A confirmed stop can safely keep its remainder.
+local needsQuantity, abandoned, stopping = {}, nil, nil
+-- Seconds for which a late cast can be matched to the preceding closure.
+local REOPEN_WINDOW = 30
 local allQuantityRequest
 -- BAG_UPDATE bookkeeping until the next BAG_UPDATE_DELAYED (see ns.OnEvent).
 local bagUpdates, inventoryChanged = false, false
@@ -108,6 +114,14 @@ end
 local function cleanNumber(value)
     if issecretvalue and issecretvalue(value) then return nil end
     return type(value) == "number" and value or nil
+end
+
+-- Diagnostics only (CraftTrace.lua, shown by /cab debug): a report never
+-- decides anything and never raises here. Absent when Core is loaded alone.
+local function trace(name, ...)
+    local log = ns.CraftTrace
+    local report = log and log[name]
+    if type(report) == "function" then pcall(report, ...) end
 end
 
 local function validVendorItemID(id)
@@ -345,7 +359,10 @@ function ns.Refresh()
     if ns.StockUI then ns.StockUI.Render() end
     if ns.NativeCraft then ns.NativeCraft.Refresh() end
     if ns.NativeUI then ns.NativeUI.Refresh() end
+    if ns.NativeRecipeFilter and ns.NativeRecipeFilter.RefreshSheet then ns.NativeRecipeFilter.RefreshSheet() end
     if ns.Settings then ns.Settings.Sync() end
+    -- Display only, and only while the basket view is shown.
+    if ns.Basket and ns.Basket.Refresh then ns.Basket.Refresh() end
 end
 
 local function selectRecipe(recipeID, key)
@@ -405,6 +422,26 @@ function sameProfession(left, right)
     if not ns.API.GetProfessionParentKey then return false end
     local parent = ns.API.GetProfessionParentKey(left)
     return parent ~= nil and parent == ns.API.GetProfessionParentKey(right)
+end
+
+function ns.QuantityChoiceRequired(recipeID, key)
+    -- Spell IDs identify recipes across the parent/child profession views.
+    -- Do not let an unreadable profession during a rescan bypass the guard.
+    return recipeID ~= nil and needsQuantity[recipeID] == true
+end
+
+function ns.AbandonedQuantity(recipeID, key)
+    if abandoned and recipeID == abandoned.recipeID and sameProfession(key or ns.selectedProfessionKey, abandoned.key) then
+        return abandoned.remaining, abandoned
+    end
+end
+
+-- A refresh after the profession reopened can select the first native row.
+-- It is not a request to discard the paused project or act on that row.
+function ns.PausedSelectionConflict(recipeID, key)
+    local job = ns.job
+    return not not (job and job.pauseOnClose and recipeID
+        and (job.recipeID ~= recipeID or job.professionKey ~= (key or ns.professionKey)))
 end
 
 -- A partial scan omits the recipes that are still loading. For display and
@@ -550,7 +587,16 @@ function ns.Scan(preserveSelection, target)
         if ns.Merchant.IsOpen() and learnVendors then learnVendors() end
         ns.scanError = nil
         if not ns.catalogueActive and not ns.pendingStart and not preserveSelection then
-            selectRecipe(ns.API.SelectedRecipeID())
+            local id = ns.API.SelectedRecipeID()
+            if ns.job and ns.job.pauseOnClose then
+                if ns.PausedSelectionConflict(id, ns.professionKey) and not ns.job.pending
+                    and not professionClosed and not ns.job.notedSelection then
+                    ns.job.notedSelection = true
+                    ns.Print(L.PROJECT_PAUSED_SELECTION)
+                end
+            else
+                selectRecipe(id)
+            end
         end
     else
         ns.scanError = err
@@ -586,6 +632,20 @@ function ns.SetQuantity(value)
     ns.Refresh()
 end
 
+function ns.ConfirmQuantity(recipeID, key, value)
+    local quantity = tonumber(value)
+    if not quantity or quantity ~= quantity or quantity < 1 or quantity > 1000 or quantity ~= math.floor(quantity)
+        or not ns.QuantityChoiceRequired(recipeID, key) or ns.job or not ns.CanEditQuantity() then return false end
+    key = key or ns.selectedProfessionKey or ns.professionKey
+    local selected = recipeID == ns.selectedID and sameProfession(key, ns.selectedProfessionKey or ns.professionKey)
+    local native = not ns.catalogueActive and recipeID == ns.API.SelectedRecipeID() and sameProfession(key, ns.professionKey)
+    if not selected and not native then return false end
+    needsQuantity[recipeID] = nil
+    if stopping and stopping.recipeID == recipeID then stopping = nil end
+    if selected then ns.SetQuantity(quantity) else ns.Refresh() end
+    return true
+end
+
 -- liveRecipes (optional): the live map returned by the click's own scan. A
 -- project never keeps the saved records used only to display a partial scan.
 local function prepareJob(liveRecipes)
@@ -597,8 +657,14 @@ local function prepareJob(liveRecipes)
         return false
     end
     local includeBank = catalogueIncludesBank()
+    -- A confirmed Stop can leave a known remainder on either page. Retain
+    -- its output baseline through a queued purchase until a fresh cast is
+    -- accepted, just as on a normal resume.
+    local closed = abandoned and abandoned.recipeID == ns.selectedID and abandoned.lastClosed or nil
+    abandoned, stopping = nil, nil
     ns.job = {
         recipeID = ns.selectedID, remaining = ns.quantity, total = ns.quantity,
+        lastClosed = closed,
         recipes = liveRecipes or activeRecipes(), professionKey = ns.selectedProfessionKey or ns.professionKey, running = false,
         ignoreBank = bankOverride ~= nil, bankApproval = bankOverride or bankPreparationApproval,
         catalogueIncludeBank = includeBank,
@@ -618,11 +684,165 @@ local function preserveBankPurchaseQuantity(job)
     end
 end
 
+-- A vendor-only click sometimes borrows a real interrupted project (e.g.
+-- the player left the required station). Retire only the shopping phase.
+-- Dropping the project here would discard its outstanding late craft events.
+local function retirePurchaseOnly(job)
+    if job.lastClosed then
+        job.purchaseOnly, job.partialPurchaseOnly, job.bankPurchaseOnly = nil, nil, nil
+        job.awaitingPurchase, job.running = nil, false
+    else
+        preserveBankPurchaseQuantity(job)
+        ns.job = nil
+    end
+end
+
+-- What an explicit Cancel (button or /cab stop) acts on now, shared by
+-- ns.Cancel and the button's tooltip: "basket" (the merchant basket only),
+-- "batch" (a submitted batch that may still craft: its stop is requested),
+-- "pending" (a batch known to have ended, or past the confirmation delay,
+-- whose last confirmation is still missing: the project is abandoned without
+-- it) or "project". The second value is the basket state.
+function ns.CancelTarget(stopRequested)
+    local basketState = ns.Basket and ns.Basket.State and ns.Basket.State()
+    local job = ns.job
+    local phase = ns.PendingCraftPhase and ns.PendingCraftPhase()
+    local mayContinue = phase == "running" or phase == "active"
+    -- A real click that armed /stopcasting always acts on the project.
+    local projectBusy = job and (mayContinue or job.awaitingPurchase or (phase and stopRequested == true))
+    if basketState == "running" or (basketState == "stopping" and not projectBusy
+        and not ns.pendingStart and not ns.bankConfirmation) then
+        return "basket", basketState
+    end
+    if phase then return mayContinue and "batch" or "pending", basketState end
+    return "project", basketState
+end
+
+-- Newly obtained outputs after an incomplete batch are not proof that we
+-- crafted them. They do make the old remainder unsafe to spend against.
+local function uncertainRemainder(job)
+    local closed = job and job.lastClosed
+    if not closed then return end
+    local count = (ns.API.ReadBagCount or ns.API.CountItem)(closed.itemID)
+    if count == nil or closed.lastCount == nil then return L.INVENTORY_UNAVAILABLE end
+    if count > closed.lastCount then return L.CRAFT_PENDING_EXCESS, count end
+end
+
+-- Reuse the same batch for late spell events and newly visible items. A bag
+-- change alone never credits a craft, and the same GUID cannot pay twice.
+local function reopenBatch(job, count)
+    local closed = job.lastClosed
+    job.lastClosed, closed.closedAt, closed.reopened = nil, nil, true
+    closed.phase, closed.notifiedTimeout = nil, nil
+    closed.syncExpected, closed.syncShown = nil, nil
+    if count then
+        closed.received = closed.received + count - closed.lastCount
+        closed.lastCount = count
+    end
+    job.pending, job.running = closed, false
+    trace("Note", "REOPEN")
+    -- The click priced a remainder that may no longer exist. The merchant
+    -- guard itself halts the queue on a count change. An event must stop it
+    -- immediately, even if the late craft settles again before Merchant.Tick.
+    if job.awaitingPurchase or count then
+        job.awaitingPurchase = nil
+        job.purchaseOnly, job.partialPurchaseOnly, job.bankPurchaseOnly = nil, nil, nil
+        clearBankApproval()
+        if not count then ns.Merchant.Stop("recipe") end
+    end
+    if ns.bankConfirmation and ns.bankConfirmation.job == job then ns.CancelBankConfirmation() end
+    -- Cancel the basket's remaining offer for the output before another
+    -- receipt can complete the craft and make that overlap invisible.
+    if ns.Basket and ns.Basket.OnCraftReopened then ns.Basket.OnCraftReopened(closed.itemID) end
+end
+
+local function checkRemainder(job)
+    local closed = job and job.lastClosed
+    if not closed then return end
+    local reason, count = uncertainRemainder(job)
+    if job ~= ns.job or job.lastClosed ~= closed then return L.ACTION_CHANGED end
+    if count then
+        reopenBatch(job, count)
+        ns.status = ns.PendingCraftStatus() or L.WAIT_CRAFT_CONFIRMATION
+        return ns.status
+    end
+    return reason
+end
+
+local function rememberRemainder(job, stopRequested)
+    if not job or not job.recipeID or (job.purchaseOnly and not job.lastClosed) then return end
+    local unclear = job.pending or not job.remaining or job.remaining <= 0 or uncertainRemainder(job)
+    abandoned, stopping = nil, nil
+    if unclear then
+        needsQuantity[job.recipeID] = true
+        local p = job.pending
+        if stopRequested == true and p and p.castGUID and p.openCount == 1 and p.open[p.castGUID]
+            and p.credited == p.successes and p.received <= p.successes * (p.unitOutputMax or p.unitOutput)
+            and job.remaining and job.remaining > 0 then
+            -- PostClick may precede the client's /stopcasting answer. Keep
+            -- only enough information to recognize that one interruption.
+            stopping = {recipeID = job.recipeID, key = job.professionKey, remaining = job.remaining,
+                guid = p.castGUID, closedAt = now(), lastClosed = p}
+        end
+    else
+        abandoned = {recipeID = job.recipeID, key = job.professionKey, remaining = job.remaining,
+            lastClosed = job.lastClosed}
+    end
+    if ns.selectedID == job.recipeID and sameProfession(job.professionKey, ns.selectedProfessionKey or ns.professionKey) then
+        -- Keep a valid planner input behind an empty editor. Only ConfirmQuantity
+        -- can make it actionable after an uncertain abandonment.
+        ns.quantity = unclear and 1 or job.remaining
+        quantityRecipeID, quantityProfessionKey = job.recipeID, ns.selectedProfessionKey
+    end
+end
+
+local function confirmStop(event, guid, spellID)
+    if abandoned and abandoned.lastClosed and event == "UNIT_SPELLCAST_SUCCEEDED"
+        and abandoned.lastClosed.recipeID == spellID
+        and (not guid or abandoned.lastClosed.completedGUIDs[guid] ~= true) then
+        -- A late success contradicts the idle remainder. Do not silently
+        -- attach it to a new project or reuse the pre-success quantity.
+        needsQuantity[abandoned.recipeID], abandoned = true, nil
+        ns.Refresh()
+        return
+    end
+    local request = stopping
+    if not request or not guid or request.guid ~= guid or request.lastClosed.recipeID ~= spellID then return end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then stopping = nil; return end
+    if event ~= "UNIT_SPELLCAST_FAILED" and event ~= "UNIT_SPELLCAST_INTERRUPTED" then return end
+    stopping = nil
+    if ns.job or now() - request.closedAt > REOPEN_WINDOW or uncertainRemainder(request)
+        or not ns.QuantityChoiceRequired(request.recipeID) then return end
+    local p = request.lastClosed
+    p.completedGUIDs[guid], p.open[guid], p.openCount, p.castGUID = "failed", nil, 0, nil
+    p.endedByFailure, p.stopped, p.stopAt, p.closedAt = true, true, now(), now()
+    abandoned, needsQuantity[request.recipeID] = request, nil
+    if ns.selectedID == request.recipeID and sameProfession(request.key, ns.selectedProfessionKey or ns.professionKey) then
+        ns.quantity = request.remaining
+        quantityRecipeID, quantityProfessionKey = request.recipeID, ns.selectedProfessionKey
+    end
+    ns.Refresh()
+end
+
 function ns.Cancel(stopRequested)
     -- All callers are explicit user actions (Cancel buttons or /cab stop).
+    -- While a merchant basket buys, or checks the lot it sent after a stop,
+    -- Cancel is shown because of it: stop the basket only (a second signal
+    -- does nothing) and keep a resting project as it is. A project that only
+    -- waits for a last confirmation of a batch that has ended is at rest for
+    -- this rule: the second signal keeps it, and says how to abandon it.
+    local target, basketState = ns.CancelTarget(stopRequested)
+    if target == "basket" then
+        ns.Basket.RequestStop(nil)
+        if basketState == "stopping" and ns.job then ns.Print(L.BASKET_STOP_KEEPS_PROJECT) end
+        return
+    end
     -- Detach first: the client can synchronously emit interruption events.
     local pending = ns.job and ns.job.pending
+    if pending then trace("Cancel", pending) end
     preserveBankPurchaseQuantity(ns.job)
+    local cancelledID = ns.job and ns.job.recipeID
+    rememberRemainder(ns.job, stopRequested)
     clearBankApproval()
     ns.job = nil
     ns.pendingStart = nil
@@ -631,12 +851,22 @@ function ns.Cancel(stopRequested)
     local stopStatus
     -- A real InsecureActionButtonTemplate click may already have requested the
     -- stop through /stopcasting. Never call the protected global from Lua.
+    -- Escape is only advice for a batch that may still go on: an ended batch
+    -- has nothing left to stop, only a missing confirmation.
     if stopRequested == true then stopStatus = L.CRAFT_STOP_REQUESTED
-    elseif pending then stopStatus = L.CRAFT_STOP_UNCONFIRMED end
+    elseif pending then
+        stopStatus = target == "batch" and L.CRAFT_STOP_UNCONFIRMED or L.CRAFT_PENDING_ABANDONED
+    end
     ns.status = stopStatus or L.PROJECT_CANCELLED
     ns.Refresh()
     -- Once detached, no status line shows the stop result (e.g. press Escape).
-    if stopStatus then ns.Print(stopStatus) end
+    -- Include the next step in the same chat line, even on the native
+    -- page where the explanation would otherwise require a tooltip.
+    if ns.QuantityChoiceRequired(cancelledID) then
+        ns.Print((stopStatus or L.PROJECT_CANCELLED) .. " " .. L.CHOOSE_QUANTITY_AGAIN)
+    elseif stopStatus then ns.Print(stopStatus) end
+    -- The stop request covers the cast bar; the missing confirmation needs its own word.
+    if stopRequested == true and pending and target == "pending" then ns.Print(L.CRAFT_PENDING_ABANDONED) end
 end
 
 learnVendors = function()
@@ -686,9 +916,13 @@ end
 -- this before each new order: a withdrawal that this job has not explicitly
 -- bypassed stops the queue, and only a new click may show the confirmation.
 -- It never buys, crafts, prompts or approves anything.
-local function purchaseGuard(job)
+local function nativeCovered()
+    return ns.NativeCraft and ns.NativeCraft.ActionCovered and ns.NativeCraft.ActionCovered()
+end
+
+local function purchaseGuard(job, native)
     return function(remainingBasket, remainingQuote)
-        if ns.job ~= job or not job.awaitingPurchase then return false end
+        if ns.job ~= job or job.pending or not job.awaitingPurchase then return false, L.ACTION_CHANGED end
         local inventory, bank, unknown = planningStock(job.recipes)
         local plan = ns.Planner.Plan(job.recipes, inventory, ns.vendorItems, job.recipeID, job.remaining, bank,
             ns.API.RecipeLimits and ns.API.RecipeLimits(job.professionKey))
@@ -707,12 +941,17 @@ local function purchaseGuard(job)
         for itemID, needed in pairs(remainingBasket or {}) do
             if needed > (plan.purchases[itemID] or 0) then return false, L.BANK_OVERRIDE_CHANGED end
         end
+        -- The last two outputs may have arrived after Buy, before the first
+        -- send or between later sends. Recheck even for vendor-only phases.
+        local reason = checkRemainder(job)
+        if reason then return false, reason end
+        if native and nativeCovered() then return false, L.ACTION_COVERED end
         if job.bankPurchaseOnly or job.partialPurchaseOnly then return true end
         return not (ns.Bank and ns.Bank.Message(plan)), L.BANK_OVERRIDE_CHANGED
     end
 end
 
-local function buyForCraft(displayedQuote)
+local function buyForCraft(displayedQuote, native)
     if combat() then
         ns.status = L.PURCHASES_PAUSED_COMBAT
         ns.Refresh()
@@ -731,7 +970,8 @@ local function buyForCraft(displayedQuote)
         if ns.BankPurchaseWarning(ns.job.recipes, ns.plan, ns.quote) then
             clearBankApproval(); ns.status = L.BANK_OVERRIDE_CHANGED; ns.Refresh(); return false
         end
-        local ok, reason = ns.Merchant.Start(ns.quote.basket or ns.plan.purchases, ns.job.bankApproval, purchaseGuard(ns.job), displayedQuote)
+        if native and nativeCovered() then ns.status = L.ACTION_COVERED; return false end
+        local ok, reason = ns.Merchant.Start(ns.quote.basket or ns.plan.purchases, ns.job.bankApproval, purchaseGuard(ns.job, native), displayedQuote)
         if ok then commitAllQuantity() end
         if not ok then
             ns.status = reason or L.PURCHASES_CANNOT_START
@@ -764,9 +1004,8 @@ function ns.PausePurchaseContinuation()
         -- reuse the original ceiling after a partial/interrupted basket.
         if complete then clearSpendingApproval() else clearBankApproval() end
         if purchaseOnly then
-            preserveBankPurchaseQuantity(job)
-            ns.job = nil
-            ns.Merchant.Stop()
+            retirePurchaseOnly(job)
+            ns.Merchant.Stop("recipe")
         end
         ns.status = inFlight and L.LAST_PURCHASE_PENDING
             or (complete and L.PURCHASE_READY_CLICK or L.PURCHASE_CRAFT_PAUSED)
@@ -775,14 +1014,16 @@ function ns.PausePurchaseContinuation()
 end
 
 local function pause(message, alreadyReported, formatReason)
+    if message == L.ACTION_CHANGED and ns.ActionButtons and ns.ActionButtons.ActionRejected then
+        ns.ActionButtons.ActionRejected()
+    end
     if formatReason then message = rememberStatus(formatReason, message) end
     lastPause = message
     if ns.job then ns.job.running = false end
     if ns.job and ns.job.purchaseOnly then
-        preserveBankPurchaseQuantity(ns.job)
         clearBankApproval()
-        ns.job = nil
-        ns.Merchant.Stop()
+        retirePurchaseOnly(ns.job)
+        ns.Merchant.Stop("recipe")
     end
     ns.status = message
     if message == L.BANK_OVERRIDE_CHANGED and not alreadyReported then ns.Print(message) end
@@ -970,6 +1211,9 @@ local function requestBankConfirmation(purchaseOnly, actionIntent)
     local function acceptAction(complementChoice)
         if ns.bankConfirmation ~= context then return end
         ns.CancelBankConfirmation()
+        if context.native and nativeCovered() then
+            refuseClick(L.ACTION_COVERED); return
+        end
         local id = ns.job and ns.job.recipeID or ns.selectedID
         local key = ns.job and ns.job.professionKey or ns.selectedProfessionKey
         local quantity = ns.job and ns.job.remaining or ns.quantity
@@ -987,6 +1231,7 @@ local function requestBankConfirmation(purchaseOnly, actionIntent)
             if ns.job then ns.job.recipes = fresh end
         end
         ns.Refresh()
+        if context.native and nativeCovered() then refuseClick(L.ACTION_COVERED); return end
         if complementChoice then
             local plan, priced, canBuy, why = ns.Bank.Purchase(activeRecipes(), ns.plan, true)
             if not plan or not canBuy then pause(why or L.BANK_OVERRIDE_CHANGED); return end
@@ -1019,7 +1264,11 @@ local function requestBankConfirmation(purchaseOnly, actionIntent)
     return true
 end
 
-local function castBatch(clickContext)
+-- Hold only the current and previous submissions' cast identities. A delayed
+-- notification from one batch must not close its successor before its START.
+local lastBatch, previousBatch
+
+local function castBatch(clickContext, native)
     local job = ns.job
     if not job or job.pending then return end
     if combat() then pause(L.CRAFT_PAUSED_COMBAT) return end
@@ -1059,6 +1308,9 @@ local function castBatch(clickContext)
     if not ready then pause(reason or L.RECIPE_TEMPORARILY_UNAVAILABLE, nil, formatReason) return end
     local baseline = (ns.API.ReadBagCount or ns.API.CountItem)(recipe.outputItemID)
     if baseline == nil then pause(L.INVENTORY_UNAVAILABLE); return end
+    local stale = checkRemainder(job)
+    if stale then refuseClick(stale); return end
+    if native and nativeCovered() then refuseClick(L.ACTION_COVERED); return end
     -- A real click submits one native batch of one recipe. Events can confirm
     -- its progress, but never authorize another recipe or another batch.
     job.pending = {
@@ -1067,10 +1319,23 @@ local function castBatch(clickContext)
         unitOutput = recipe.outputCount, expected = recipe.outputCount * batchCount,
         requested = batchCount, successes = 0, credited = 0, completedGUIDs = {},
         started = now(), lastProgress = now(), succeeded = false, sawStart = false, castSerial = 0,
+        phase = "running",
+        -- Casts seen starting and not yet ended (success or failure), by cast
+        -- GUID or by start order when the client gives none.
+        open = {}, openCount = 0, failures = 0,
+        unitOutputMax = recipe.outputCountMax or recipe.outputCount,
     }
     job.running = true
+    trace("Click", job.pending)
     ns.status = rememberStatus(function() return L.CRAFTING_BATCH:format(recipe.name, batchCount) end)
+    local prior = previousBatch
+    previousBatch, lastBatch = lastBatch, job.pending
     local ok, err, kind, formatError = ns.API.Craft(step.recipeID, batchCount)
+    trace("Craft", ok)
+    -- An accepted submission ends the chance to reattach a late event to the
+    -- previous batch: from now on it belongs to this one. A refused one keeps it.
+    if ok then job.lastClosed = nil
+    else lastBatch, previousBatch = previousBatch, prior end
     -- Started or refused by the client, this launch belongs to a visible project:
     -- a borrowed Create All quantity stays with it (Cancel abandons it).
     commitAllQuantity()
@@ -1087,6 +1352,7 @@ local function castBatch(clickContext)
 end
 
 function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
+    local native = (clickContext and clickContext.native) or not ns.catalogueActive
     if ns.BankTransfer and ns.BankTransfer.IsBusy and ns.BankTransfer.IsBusy() then
         ns.status = L.BANK_TRANSFER_BUSY
         return false
@@ -1107,7 +1373,7 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
         return
     end
     if ns.job and ns.job.pending then
-        ns.status = L.WAIT_CRAFT_CONFIRMATION
+        ns.status = ns.PendingCraftStatus() or L.WAIT_CRAFT_CONFIRMATION
         ns.Refresh()
         return
     end
@@ -1116,6 +1382,12 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
     local id = ns.job and ns.job.recipeID or ns.selectedID
     local key = ns.job and ns.job.professionKey or ns.selectedProfessionKey or ns.professionKey
     if not id or not key then pause(L.SELECT_RECIPE); return end
+    if not ns.job and abandoned and abandoned.recipeID == id and uncertainRemainder(abandoned) then
+        needsQuantity[id], abandoned = true, nil
+    end
+    if ns.QuantityChoiceRequired(id, key) then refuseClick(L.CHOOSE_QUANTITY_AGAIN); return false end
+    local stale = checkRemainder(ns.job)
+    if stale then refuseClick(stale); return false end
     if clickContext and (clickContext.recipeID ~= id or not sameProfession(clickContext.professionKey, key)
         or clickContext.quantity ~= (ns.job and ns.job.remaining or ns.quantity)) then
         refuseClick(L.ACTION_CHANGED); return
@@ -1170,6 +1442,9 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
     -- Cached recipes are for browsing only. Re-read the live profession before
     -- any purchase, then plan from current bags, even without a BAG_UPDATE event.
     local recipes, err = ns.Scan(true, id)
+    -- A recipe overlay can appear during the live rescan, including on
+    -- Create All and a bank confirmation where there is no click context.
+    if native and nativeCovered() then refuseClick(L.ACTION_COVERED); return end
     if not recipes or not recipes[id] or recipes[id].supported == false
         or (clickContext and clickContext.native and recipes[id].hasOptionalSlots) then
         refuseClick(err or L.CATALOGUE_RECIPE_CHANGED); noteScanRefusal(recipes); return
@@ -1191,6 +1466,7 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
     end
     local existingProject = ns.job ~= nil and not ns.job.purchaseOnly
     if not ns.job and not prepareJob(recipes) then return end
+    ns.job.pauseOnClose, ns.job.notedSelection = nil, nil
     if purchaseOnlyIntent then
         ns.job.purchaseOnly = true
         ns.job.bankPurchaseOnly = prebuy or nil
@@ -1225,7 +1501,7 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
             return
         end
         ns.job.awaitingPurchase = true
-        if not buyForCraft(displayedQuote) then
+        if not buyForCraft(displayedQuote, native) then
             ns.job.awaitingPurchase = nil
             -- A refused purchase start is a pause like any other refusal;
             -- buyForCraft already printed a changed quote.
@@ -1245,7 +1521,7 @@ function ns.Start(purchaseOnlyIntent, allowCraft, actionIntent, clickContext)
         clearSpendingApproval()
         commitAllQuantity() -- The confirmed job is ready for its next click.
         pause(L.BANK_OVERRIDE_READY_CLICK)
-    else castBatch(clickContext) end
+    else castBatch(clickContext, native) end
 end
 
 -- Create All (CAB page or native page) borrows the maximum only while its
@@ -1278,6 +1554,7 @@ end
 
 function ns.StartAll(purchaseOnlyIntent)
     if not ns.CanEditQuantity() then return false end
+    if ns.QuantityChoiceRequired(ns.selectedID) then return false end
     if combat() then ns.Start(purchaseOnlyIntent); return false end
     ns.Refresh()
     local maximum = tonumber(ns.maxCrafts)
@@ -1292,6 +1569,10 @@ end
 -- a refusal before its project exists leaves CAB's quantity, and the native
 -- input through onRestore, as they were for the next Create.
 function ns.StartNativeAll(recipeID, maximum, purchaseOnlyIntent, onRestore)
+    if nativeCovered() then
+        ns.Print(L.ACTION_COVERED); return false
+    end
+    if ns.QuantityChoiceRequired(recipeID) then return false end
     if ns.job then return ns.StartNative(recipeID, maximum, purchaseOnlyIntent) end
     if not ns.CanEditQuantity() then return false end
     local started = false
@@ -1304,6 +1585,10 @@ end
 -- Explicit clicks in the native profession page use exactly the same live
 -- planning, purchase and cast continuation as clicks in the catalogue.
 function ns.StartNative(recipeID, quantity, purchaseOnlyIntent, actionIntent, clickContext)
+    if nativeCovered() then
+        ns.Print(L.ACTION_COVERED); return false
+    end
+    if ns.QuantityChoiceRequired(recipeID) then ns.Print(L.CHOOSE_QUANTITY_AGAIN); return false end
     if ns.catalogueActive or combat() or not ns.API.IsOwnProfession()
         or ns.API.GetProfessionKey() ~= ns.professionKey
         or ns.API.SelectedRecipeID() ~= recipeID then return false end
@@ -1387,12 +1672,110 @@ end
 -- Seconds without any progress after which a submitted batch is held to have
 -- ended with a confirmation missing.
 local CONFIRMATION_TIMEOUT = 45
+-- Seconds an incomplete batch (fewer reported successes than requested, all
+-- of them delivered, none reported failed) stays open after the client
+-- reported the end of its series, or after its last success when that came
+-- later: a late success or a late start of that batch still belongs to it,
+-- before any new click can use its remainder. Not a measure of the game: a
+-- margin.
+local LATE_SETTLE = 0.7
+
+-- Display and Cancel only: where a submitted batch stands. "running" while
+-- the launch's own message is exact (job.running); "active" while the batch
+-- may still craft or deliver after that flag was cleared (profession closed,
+-- combat, settling delay: ns.CraftBatchActive); "waiting" once the client
+-- reported the end of the batch but a reported success has not delivered its
+-- items yet; "excess" once the batch has ended with more items than its
+-- reported successes can give (no cast left open); "missing" after the
+-- confirmation delay. Nil without a record.
+-- Nothing here buys, crafts, credits or clears a record.
+local function pendingPhase()
+    local job = ns.job
+    local pending = job and job.pending
+    if not pending then return nil end
+    if job.running then return "running" end
+    -- An incomplete record (castBatch always sets it) or an unknown batch
+    -- activity may still go on.
+    local batchActive = ns.CraftBatchActive
+    if type(pending.lastProgress) ~= "number" or type(batchActive) ~= "function" or batchActive() then
+        return "active"
+    end
+    -- The items may come from mail, the bank, a trade, or a craft the game
+    -- did not report: finishPending keeps the record, and says so.
+    if (pending.openCount or 0) == 0
+        and pending.received > pending.successes * (pending.unitOutputMax or pending.unitOutput) then
+        return "excess"
+    end
+    if pending.notifiedTimeout or now() - pending.lastProgress > CONFIRMATION_TIMEOUT then return "missing" end
+    return "waiting"
+end
+ns.PendingCraftPhase = pendingPhase
+
+-- The status of a project whose batch is no longer running, derived from
+-- live state like the resting statuses: reopening the profession never
+-- resumes such a project, so no stored "paused" text may describe it.
+-- Returns the status line and its hover detail, or nil while job.running.
+local function basketBusy()
+    local state = ns.Basket and ns.Basket.State and ns.Basket.State()
+    return state == "running" or state == "stopping"
+end
+
+function ns.PendingCraftStatus()
+    local phase = pendingPhase()
+    if phase == "active" then return L.WAIT_CRAFT_CONFIRMATION end
+    if phase ~= "waiting" and phase ~= "missing" and phase ~= "excess" then return nil end
+    local job, pending = ns.job, ns.job.pending
+    local recipe = job.recipes and job.recipes[pending.recipeID]
+    local name = recipe and recipe.name or ns.ItemName(pending.itemID)
+    local detail = L.CRAFT_PENDING_COUNTS:format(tostring(name),
+        tonumber(pending.credited) or 0, tonumber(pending.requested) or 0)
+    -- What each confirmation reported, so a contradiction can be read.
+    detail = detail .. "\n" .. L.CRAFT_PENDING_EVIDENCE:format(tonumber(pending.successes) or 0,
+        tonumber(pending.received) or 0)
+    if phase == "waiting" then return L.CRAFT_PENDING_WAITING, detail end
+    if phase == "excess" then
+        local extra = (tonumber(pending.received) or 0)
+            - (tonumber(pending.successes) or 0) * (pending.unitOutputMax or pending.unitOutput)
+        detail = detail .. "\n" .. L.CRAFT_PENDING_EXCESS_DETAIL:format(extra, tonumber(job.remaining) or 0)
+        if basketBusy() then return L.CRAFT_PENDING_EXCESS_BASKET, detail end
+        return L.CRAFT_PENDING_EXCESS, detail
+    end
+    -- While the basket buys or checks its last lot, /cab stop and Stop act on
+    -- the purchase first: the advice must not promise an abandon.
+    if basketBusy() then return L.CRAFT_CONFIRMATION_MISSING_BASKET, detail end
+    return L.CRAFT_CONFIRMATION_MISSING, detail
+end
+
+-- A full-bag craft on Forever can end with FAILED_QUIET and a stopped
+-- series, but no ordinary FAILED or INTERRUPTED. Neither signal alone
+-- identifies an interrupted batch. Allow the normal late events first.
+local function settleQuietCast(pending, count)
+    local guid = pending.quietGUID
+    if not guid or not pending.seriesStopAt or not pending.stopped
+        or pending.openCount ~= 1 or pending.castGUID ~= guid or not pending.open[guid]
+        or now() <= math.max(pending.quietAt, pending.seriesStopAt) + LATE_SETTLE
+        or count == nil or pending.credited < pending.successes
+        or pending.received > pending.successes * (pending.unitOutputMax or pending.unitOutput) then return end
+    local read = C_TradeSkillUI and C_TradeSkillUI.GetRemainingRecasts
+    if type(read) ~= "function" then return end
+    local ok, remaining = pcall(read)
+    if not ok or cleanNumber(remaining) ~= 0 or not ns.ActionButtons
+        or not ns.ActionButtons.ProfessionCastIdle or not ns.ActionButtons.ProfessionCastIdle() then return end
+    -- Keep this exact identity for the normal correction path if a late
+    -- success arrives. A failure never credits an item or starts a retry.
+    pending.completedGUIDs[guid] = "failed"
+    pending.open[guid], pending.openCount, pending.castGUID = nil, 0, nil
+    pending.quietGUID, pending.quietAt = nil, nil
+    pending.failures = pending.failures + 1
+    trace("Note", "QUIET-END")
+end
 
 local function finishPending()
     local job = ns.job
     local pending = job and job.pending
     if not pending then return end
     local count = (ns.API.ReadBagCount or ns.API.CountItem)(pending.itemID)
+    local lastCount = pending.lastCount
     -- Count receipts cumulatively: depositing an already received output in the
     -- bank must not erase its confirmation or prevent the rest of a batch ending.
     if count ~= nil then
@@ -1407,10 +1790,23 @@ local function finishPending()
         if pending.recipeID == job.recipeID then job.remaining = math.max(0, job.remaining - added) end
         ns.Refresh()
     end
-    if pending.credited >= pending.requested
-        or (pending.stopped and pending.credited >= pending.successes
-            and (not pending.settleAt or now() >= pending.settleAt)) then
+    trace("Bag", count, lastCount, pending)
+    if pending.quietGUID then settleQuietCast(pending, count) end
+    -- More items than the reported successes can give: a craft may have been
+    -- made without its success being seen. That is no proof of a craft (mail,
+    -- a trade), so nothing is credited, but the record cannot close on it.
+    local unexplained = pending.received > pending.successes * (pending.unitOutputMax or pending.unitOutput)
+    local settled = pending.stopped and pending.credited >= pending.successes
+        and (pending.openCount or 0) == 0 and not unexplained and not ns.CraftBatchActive()
+    if pending.credited >= pending.requested or settled then
+        trace("Settle", pending)
         job.pending, job.running = nil, false
+        -- An incomplete batch keeps its record a while: a late event of the
+        -- same recipe reopens it before a new click can use its remainder.
+        if pending.credited < pending.requested and job.remaining > 0 then
+            pending.closedAt = now()
+            job.lastClosed = pending
+        end
         if job.remaining <= 0 then
             local total = job.total
             ns.status = rememberStatus(function() return L.PROJECT_COMPLETE:format(total) end)
@@ -1424,10 +1820,47 @@ local function finishPending()
         end
     elseif not pending.notifiedTimeout and now() - pending.lastProgress > CONFIRMATION_TIMEOUT then
         pending.notifiedTimeout = true
+        trace("Timeout", pending)
         -- Keep the pending record: an ambiguous operation must not be retried.
         job.running = false
-        ns.status = L.CRAFT_CONFIRMATION_MISSING
+        local advice = ns.PendingCraftStatus() or L.CRAFT_CONFIRMATION_MISSING
+        ns.status = advice
+        pending.phase = pendingPhase()
         ns.Refresh()
+        -- The native page has no status line and the window may be closed:
+        -- say once in chat how this project ends (an excess is said once).
+        if pending.phase == "excess" then
+            if pending.notifiedExcess then return end
+            pending.notifiedExcess = true
+        end
+        if not statusShows(advice) then ns.Print(advice) end
+        -- Advice given during a basket purchase, or while the batch still
+        -- settles, is followed once by the plain advice of the phase reached.
+        pending.adviceAfterBasket = (basketBusy() or (pending.phase ~= "missing" and pending.phase ~= "excess")) or nil
+    else
+        -- A phase can change without an event of its own (a delay ends, a late
+        -- cast): redraw once per change, so no page keeps an earlier text.
+        local phase = pendingPhase()
+        if phase ~= pending.phase then
+            -- A reopened record replaces a resting action even on its first draw.
+            local first = pending.phase == nil
+            pending.phase = phase
+            if not first or pending.reopened then
+                ns.status = ns.PendingCraftStatus() or ns.status
+                ns.Refresh()
+            end
+        end
+        -- More items than the reported successes, and no cast of the player
+        -- for a few seconds (a series may still go on): say once in chat how
+        -- this project ends. The status line shows the phase at once.
+        local castGap = ns.Basket and tonumber(ns.Basket.CAST_GAP) or 5
+        if phase == "excess" and not pending.notifiedExcess
+            and now() - (tonumber(pending.lastCast) or 0) >= castGap then
+            pending.notifiedExcess = true
+            local advice = ns.PendingCraftStatus()
+            if advice and not statusShows(advice) then ns.Print(advice) end
+            pending.adviceAfterBasket = basketBusy() or nil
+        end
     end
 end
 
@@ -1445,8 +1878,23 @@ function ns.CraftBatchActive()
     local pending = job and job.pending
     if not pending then return false end
     if job.running then return true end
-    if pending.stopped then return pending.settleAt ~= nil and now() < pending.settleAt end
-    return now() - pending.lastProgress <= CONFIRMATION_TIMEOUT
+    local quiet = now() - pending.lastProgress > CONFIRMATION_TIMEOUT
+    -- A cast of this batch was seen starting and has not ended: it may still
+    -- craft, whatever stop was reported meanwhile (it may be a previous one's).
+    if (pending.openCount or 0) > 0 and not quiet then return true end
+    if pending.stopped then
+        local untilTime = pending.settleAt
+        -- Only a failure at this end waives the margin. A later START or
+        -- success can continue an interrupted series. Keep the cumulative
+        -- failure count for diagnostics without shortening the new wait.
+        if pending.stopAt and not pending.endedByFailure
+            and pending.successes < pending.requested and pending.credited >= pending.successes then
+            -- Keep the boundary itself: OnUpdate can precede START in that frame.
+            if now() <= pending.stopAt + LATE_SETTLE then return true end
+        end
+        return untilTime ~= nil and now() < untilTime
+    end
+    return not quiet
 end
 
 local function castEvent(event, unit, castGUID, spellID)
@@ -1456,28 +1904,136 @@ local function castEvent(event, unit, castGUID, spellID)
     if event == "UNIT_SPELLCAST_SUCCEEDED" and ns.API.NoteRecipeCast then ns.API.NoteRecipeCast(cleanNumber(spellID)) end
     local job = ns.job
     local pending = job and job.pending
-    if not pending then return end
-    spellID = cleanNumber(spellID)
-    if spellID ~= pending.recipeID then return end
+    -- The values as received, for the diagnostics log only.
+    local receivedGUID, receivedSpell = castGUID, spellID
     if issecretvalue and issecretvalue(castGUID) then castGUID = nil end
-    if event == "UNIT_SPELLCAST_START" then
-        if pending.completedGUIDs[castGUID or ""] then return end
-        pending.castGUID, pending.sawStart = castGUID, true
-        pending.castSerial, pending.lastProgress = pending.castSerial + 1, now()
-    elseif pending.castGUID and castGUID and pending.castGUID ~= castGUID then
+    if type(castGUID) ~= "string" or castGUID == "" then castGUID = nil end
+    if event == "UNIT_SPELLCAST_FAILED_QUIET" then
+        -- Only a known open cast of this recipe and this player. The
+        -- separate trace listener records raw events, including duplicates.
+        if pending and castGUID and cleanNumber(spellID) == pending.recipeID
+            and pending.castGUID == castGUID and pending.open[castGUID]
+            and pending.openCount == 1 and not pending.quietGUID then
+            pending.quietGUID, pending.quietAt = castGUID, now()
+        end
         return
-    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local identity = castGUID or ("serial:" .. pending.castSerial)
-        if pending.completedGUIDs[identity] then return end
-        pending.completedGUIDs[identity] = true
+    end
+    if castGUID and previousBatch and cleanNumber(spellID) == previousBatch.recipeID
+        and (previousBatch.completedGUIDs[castGUID] or previousBatch.open[castGUID]) then
+        trace("Spell", event, receivedGUID, receivedSpell, "duplicate")
+        return
+    end
+    if not job then confirmStop(event, castGUID, cleanNumber(spellID)) end
+    -- A success can supersede an earlier interruption of the very same
+    -- identifiable cast. It still needs its products before it earns credit.
+    -- Never infer that two anonymous notifications describe the same cast.
+    local record = pending or (job and job.lastClosed)
+    local corrected = castGUID and record and event == "UNIT_SPELLCAST_SUCCEEDED"
+        and record.completedGUIDs[castGUID] == "failed"
+    local reopened = false
+    if not pending then
+        -- A start or a success of the recipe of a batch closed incomplete a
+        -- moment ago: that batch went on, or its success came late. Reopen its
+        -- record, counts kept, before a new click can use its remainder.
+        local closed = job and job.lastClosed
+        if closed and (event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED")
+            and cleanNumber(spellID) == closed.recipeID and closed.closedAt
+            and now() - closed.closedAt <= REOPEN_WINDOW then
+            -- A repeat of an already counted spell must not cancel a valid purchase.
+            if castGUID and closed.completedGUIDs[castGUID] and not corrected then
+                trace("Spell", event, receivedGUID, receivedSpell, "duplicate"); return
+            end
+            reopenBatch(job)
+            pending = closed
+            reopened = true
+        else
+            trace("Spell", event, receivedGUID, receivedSpell, "idle"); return
+        end
+    end
+    -- Any cast event of the player, whatever its spell: the basket waits a
+    -- few seconds after it while the batch was not reported stopped
+    -- (Basket.CAST_GAP). It counts nothing and authorizes nothing.
+    pending.lastCast = now()
+    -- If the bar is already clear at the end event, this is our first
+    -- idle sample. Otherwise the basket or the next poll observes it.
+    if pending.barObserved and event ~= "UNIT_SPELLCAST_START" and ns.Basket and ns.Basket.SampleCraftBar then
+        ns.Basket.SampleCraftBar(pending, pending.lastCast)
+    end
+    spellID = cleanNumber(spellID)
+    if spellID ~= pending.recipeID then trace("Spell", event, receivedGUID, receivedSpell, "other"); return end
+    pending.open = pending.open or {}
+    pending.openCount = pending.openCount or 0
+    if event == "UNIT_SPELLCAST_START" then
+        if pending.completedGUIDs[castGUID or ""] then
+            trace("Spell", event, receivedGUID, spellID, "duplicate"); return
+        end
+        pending.castGUID, pending.sawStart, pending.endedByFailure = castGUID, true, nil
+        pending.quietGUID, pending.quietAt, pending.seriesStopAt = nil, nil, nil
+        pending.castSerial, pending.lastProgress = pending.castSerial + 1, now()
+        -- A cast of the recipe after a reported stop: the series goes on, or
+        -- that stop belonged to a previous one. Either way it ends nothing.
+        if pending.stopped then pending.stopped, pending.settleAt, pending.stopAt = false, nil, nil end
+        local key = castGUID or ("serial:" .. pending.castSerial)
+        if not pending.open[key] then pending.open[key], pending.openCount = now(), pending.openCount + 1 end
+        trace("Spell", event, receivedGUID, spellID, "used", pending)
+        if reopened then
+            pending.phase = pendingPhase()
+            ns.status = ns.PendingCraftStatus() or ns.status
+            ns.Refresh()
+        end
+        return
+    end
+    if event ~= "UNIT_SPELLCAST_SUCCEEDED" and event ~= "UNIT_SPELLCAST_FAILED"
+        and event ~= "UNIT_SPELLCAST_INTERRUPTED" then return end
+    -- An end already counted for its cast.
+    if castGUID and pending.completedGUIDs[castGUID] and not corrected then
+        trace("Spell", event, receivedGUID, spellID, "duplicate"); return
+    end
+    -- The open cast this end belongs to: its own GUID, else the oldest one
+    -- started without a readable GUID, else (no GUID here) the oldest open
+    -- cast. An end with another GUID while casts of this batch are open is
+    -- another cast's (a previous batch's): it counts nothing here.
+    local key, oldest, oldestUnknown
+    for open, started in pairs(pending.open) do
+        if not oldest or started < pending.open[oldest] then oldest = open end
+        if open:sub(1, 7) == "serial:" and (not oldestUnknown or started < pending.open[oldestUnknown]) then
+            oldestUnknown = open
+        end
+    end
+    if corrected then key = nil -- Its failure already removed this cast.
+    elseif castGUID and pending.open[castGUID] then key = castGUID
+    elseif oldestUnknown then key = oldestUnknown
+    elseif oldest and not castGUID then key = oldest
+    elseif oldest then
+        trace("Spell", event, receivedGUID, spellID, "guid", pending)
+        return
+    end
+    local identity = castGUID or key or ("serial:" .. pending.castSerial)
+    if pending.completedGUIDs[identity] and not corrected then
+        trace("Spell", event, receivedGUID, spellID, "duplicate"); return
+    end
+    pending.completedGUIDs[identity] = event == "UNIT_SPELLCAST_SUCCEEDED" or "failed"
+    if key then
+        pending.completedGUIDs[key] = pending.completedGUIDs[identity]
+        pending.open[key], pending.openCount = nil, math.max(0, pending.openCount - 1)
+    end
+    if pending.castGUID == castGUID or key == pending.castGUID then pending.castGUID = nil end
+    if key and key == pending.quietGUID then pending.quietGUID, pending.quietAt = nil, nil end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
         pending.successes = math.min(pending.requested, pending.successes + 1)
-        pending.succeeded, pending.castGUID, pending.lastProgress = true, nil, now()
+        pending.succeeded, pending.lastProgress, pending.endedByFailure = true, now(), nil
+        -- A stop reported while this cast was open (or before a late success)
+        -- may belong to a previous batch: the late delay counts from this end.
+        if pending.stopped then pending.stopAt = now() end
+        trace("Spell", event, receivedGUID, spellID, "used", pending)
         finishPending()
-    elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
-        if pending.completedGUIDs[castGUID or ""] then return end
-        pending.stopped, pending.castGUID = true, nil
+    else
+        pending.failures = (pending.failures or 0) + 1
+        pending.endedByFailure = true
+        pending.stopped, pending.stopAt = true, now()
         job.running = false
         ns.status = L.CRAFT_INTERRUPTED
+        trace("Spell", event, receivedGUID, spellID, "used", pending)
         finishPending()
         ns.Refresh()
     end
@@ -1496,6 +2052,9 @@ function ns.OnEvent(event, ...)
             -- already read it: an unreadable value never allows spending.
             if CraftAutoBuyDB.autoBuy ~= true then CraftAutoBuyDB.autoBuy = false end
             if CraftAutoBuyDB.openAtMerchant ~= true then CraftAutoBuyDB.openAtMerchant = false end
+            -- Opening the basket with the merchant is on unless explicitly off:
+            -- a damaged value only ever opens a window, it never spends.
+            if CraftAutoBuyDB.basketAutoOpen ~= false then CraftAutoBuyDB.basketAutoOpen = true end
             -- Apply this character's saved language before creating the UI.
             if ns.Settings then ns.Settings.Install()
             else ns.Locale.SetLocale(ns.Locale.GetClientLocale()) end
@@ -1509,6 +2068,7 @@ function ns.OnEvent(event, ...)
                 if validVendorItemID(id) and type(enabled) == "boolean" then ns.vendorItems[id] = enabled
                 else CraftAutoBuyDB.vendorItems[id] = nil end
             end
+            if ns.NativeRecipeFilter then ns.NativeRecipeFilter.LoadSettings() end
             if ns.Catalogue then ns.Catalogue.Load() end
             if ns.Stock then ns.Stock.Init() end
             if ns.BankTransferAPI then ns.BankTransferAPI.Init() end
@@ -1518,6 +2078,7 @@ function ns.OnEvent(event, ...)
         elseif not initialized then return end
         if ns.NativeCraft then ns.NativeCraft.Install() end
         if ns.NativeUI then ns.NativeUI.Install() end
+        if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Install() end
         if ns.UI and ns.UI.Install then ns.UI.Install() end
         if ns.StockUI then ns.StockUI.Install() end
         if ... ~= addonName then
@@ -1557,20 +2118,26 @@ function ns.OnEvent(event, ...)
         rescanAt = now() + 0.2
         if ns.NativeUI then ns.NativeUI.Install() end
         if ns.NativeCraft then ns.NativeCraft.Install() end
+        if ns.NativeRecipeFilter then ns.NativeRecipeFilter.Install() end
         if ns.UI and ns.UI.Install then ns.UI.Install() end
         if ns.StockUI then ns.StockUI.Install() end
     elseif event == "TRADE_SKILL_CLOSE" then
         ns.CancelBankConfirmation()
         professionClosed = true
+        if ns.job then ns.job.pauseOnClose, ns.job.notedSelection = true, nil end
         local dropped = partialScan ~= nil
         partialScan = nil -- A partial live map never outlives the open window.
         ns.recipeRevision = (ns.recipeRevision or 0) + 1
         if ns.NativeCraft then ns.NativeCraft.Refresh() end
         ns.PausePurchaseContinuation()
         if ns.job then
-            ns.Merchant.Stop()
+            if ns.job.pending then trace("Note", "CLOSE") end
+            -- The project's purchases only: a merchant basket goes on.
+            ns.Merchant.Stop("recipe")
             ns.job.running = false
-            ns.status = L.PROJECT_PAUSED_REOPEN
+            -- Reopening resumes a resting project, never one whose batch still
+            -- awaits its confirmation: keep that wait's own message.
+            ns.status = ns.PendingCraftStatus() or L.PROJECT_PAUSED_REOPEN
             ns.Refresh()
         elseif dropped then
             -- The page was planned from the map just dropped: show the saved
@@ -1585,8 +2152,13 @@ function ns.OnEvent(event, ...)
         local sold = learnVendors()
         ns.Refresh()
         if ns.Settings then ns.Settings.Install() end
+        -- The basket view is created under the CraftAutoBuy merchant button.
+        if ns.BasketUI and ns.BasketUI.Install then ns.BasketUI.Install() end
+        if ns.Basket and ns.Basket.OnMerchantShow then ns.Basket.OnMerchantShow() end
         openAtSupplier(sold)
     elseif event == "MERCHANT_CLOSED" then
+        -- Closing the merchant is one of the basket's stop signals.
+        if ns.Basket and ns.Basket.OnMerchantClosed then ns.Basket.OnMerchantClosed() end
         ns.CancelBankConfirmation()
         openOnMerchantVisit = false
         if ns.pendingStart and ns.pendingStart.requiresMerchant then
@@ -1621,8 +2193,16 @@ function ns.OnEvent(event, ...)
         ns.Merchant.Tick(now())
         if event == "MERCHANT_UPDATE" and ns.Merchant.IsOpen() then openAtSupplier(learnVendors()) end
         ns.Refresh()
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        -- Display only: a stack size or a name the basket waited for.
+        if ns.Basket and ns.Basket.Refresh then ns.Basket.Refresh() end
+    elseif event == "PLAYER_STARTED_MOVING" then
+        -- Moving the character stops a running basket; it never resumes one.
+        if ns.Basket and ns.Basket.OnPlayerMoving then ns.Basket.OnPlayerMoving() end
     elseif event == "PLAYER_REGEN_DISABLED" then
+        if ns.job and ns.job.pending then trace("Note", "COMBAT") end
         combatEvent = true
+        if ns.Basket and ns.Basket.RequestStop then ns.Basket.RequestStop(L.PURCHASES_STOPPED_COMBAT) end
         ns.CancelBankConfirmation()
         openOnMerchantVisit = false
         ns.pendingStart = nil
@@ -1638,8 +2218,15 @@ function ns.OnEvent(event, ...)
         ns.Refresh()
     elseif event == "UPDATE_TRADESKILL_CAST_STOPPED" then
         local pending = ns.job and ns.job.pending
+        trace("TradeSkillStop", (...), pending ~= nil)
         if not ... and pending then
-            pending.stopped, pending.settleAt = true, now() + 0.2
+            -- This event carries no batch identity. Before any signal for
+            -- the new batch it could belong to the previous one. Wait for
+            -- its cast events (or the existing missing-confirmation path).
+            if previousBatch and not pending.sawStart and pending.successes == 0
+                and (pending.failures or 0) == 0 then return end
+            pending.stopped, pending.settleAt, pending.stopAt = true, now() + 0.2, now()
+            pending.seriesStopAt = pending.stopAt
             ns.job.running = false
             ns.Refresh()
         end
@@ -1662,6 +2249,7 @@ frame:SetScript("OnUpdate", function()
         if ns.Catalogue and ns.Catalogue.RecipeLimitsChanged and ns.Catalogue.RecipeLimitsChanged() then ns.Refresh() end
     end
     ns.Merchant.Tick(time)
+    if ns.NativeCraft and ns.NativeCraft.CheckCover then ns.NativeCraft.CheckCover() end
     if not ns.catalogueActive and not ns.pendingStart and not ns.job
         and ns.API.IsOwnProfession() and ns.API.GetProfessionKey() == ns.professionKey then
         selectRecipe(ns.API.SelectedRecipeID())
@@ -1673,7 +2261,37 @@ frame:SetScript("OnUpdate", function()
     if not readiness then readinessSnapshot = nil
     elseif not sameReadiness(readiness, readinessSnapshot) then ns.Refresh() end
     finishProfessionSwitch()
+    local held = ns.job and ns.job.pending
+    if held then
+        -- The basket waits a few seconds after any cast of the player while the
+        -- batch was not reported stopped (Basket.CAST_GAP): a busy bar counts
+        -- as a cast, also while the basket is hidden or another guard holds it.
+        if ns.Basket and ns.Basket.SampleCraftBar then ns.Basket.SampleCraftBar(held, time) end
+    end
     finishPending()
+    held = ns.job and ns.job.pending
+    if held then
+        -- A phase can change while the page shows an earlier text (a redraw
+        -- made by another event in between): redraw once per difference.
+        local expected = ns.PendingCraftStatus and ns.PendingCraftStatus()
+        local shown = ns.UI and ns.UI.StatusText and ns.UI.StatusText()
+        if not expected or not shown or shown == expected then
+            held.syncExpected, held.syncShown = nil, nil
+        elseif held.syncExpected ~= expected or held.syncShown ~= shown then
+            held.syncExpected, held.syncShown = expected, shown
+            ns.Refresh()
+        end
+        -- The advice given during a basket purchase, or while the batch still
+        -- settled, is repeated once in its plain form when the purchase or the
+        -- settling has ended.
+        local phase = held.adviceAfterBasket and not basketBusy() and pendingPhase()
+        if phase == "missing" or phase == "excess" then
+            held.adviceAfterBasket = nil
+            if phase == "excess" then held.notifiedExcess = true end
+            local advice = ns.PendingCraftStatus()
+            if advice and not statusShows(advice) then ns.Print(advice) end
+        end
+    end
     local job = ns.job
     if job and job.awaitingPurchase and not ns.Merchant.IsBusy() then
         job.awaitingPurchase = nil
@@ -1699,8 +2317,7 @@ frame:SetScript("OnUpdate", function()
             local partialComplete = job.partialPurchaseOnly and ns.plan and ns.plan.craftable
                 and next(ns.plan.purchases or {}) and not unconfirmed
                 and ns.Merchant.GetStatus() == L.REAGENTS_PURCHASED
-            preserveBankPurchaseQuantity(job)
-            ns.job, job = nil, nil
+            retirePurchaseOnly(job)
             if partialComplete then
                 ns.status = rememberStatus(function() return L.REAGENTS_PURCHASED .. "\n" .. L.PURCHASE_OTHER_VENDOR end)
             elseif bankComplete and not unconfirmed then
@@ -1737,8 +2354,9 @@ for _, event in ipairs({
     "TRADE_SKILL_DATA_SOURCE_CHANGED", "TRADE_SKILL_DETAILS_UPDATE", "TRADE_SKILL_FAVORITES_CHANGED",
     "NEW_RECIPE_LEARNED", "BAG_UPDATE_DELAYED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE", "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "SKILL_LINES_CHANGED",
+    "PLAYER_STARTED_MOVING", "GET_ITEM_INFO_RECEIVED",
     "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "BAG_UPDATE",
-    "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_FAILED_QUIET",
     "UNIT_SPELLCAST_INTERRUPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UPDATE_TRADESKILL_CAST_STOPPED",
 }) do
     pcall(frame.RegisterEvent, frame, event)
@@ -1750,7 +2368,9 @@ SlashCmdList.CRAFTAUTOBUY = function(message)
     local command, arg = (message or ""):match("^(%S*)%s*(.-)$")
     command = command:lower()
     if command == "stop" then
-        if ns.BankTransfer and ns.BankTransfer.IsBusy() then ns.BankTransfer.Cancel("BANK_TRANSFER_CANCELLED")
+        if ns.Basket and ns.Basket.IsRunning and ns.Basket.IsRunning() then ns.Basket.RequestStop(nil)
+        elseif ns.BankTransfer and ns.BankTransfer.IsBusy() then ns.BankTransfer.Cancel("BANK_TRANSFER_CANCELLED")
+        elseif ns.Basket and ns.Basket.ConsumeChatStop and ns.Basket.ConsumeChatStop() then return
         else ns.Cancel() end
     elseif command == "reconcile" then ns.Merchant.RequestReconciliation()
     elseif command == "scan" then ns.Scan()
@@ -1761,9 +2381,30 @@ SlashCmdList.CRAFTAUTOBUY = function(message)
         ns.Print(L.DEBUG_ADDON_VERSION:format(addonVersion or "?"))
         local version, build, _, interface = GetBuildInfo()
         ns.Print(L.DEBUG_CLIENT:format(tostring(version), tostring(build), tostring(interface)))
-        -- Report what the page shows: resting statuses are derived from live state.
+        -- The status computed from live state, then the page's text if it differs.
+        local computed = ns.PendingCraftStatus and ns.PendingCraftStatus()
         local shown = ns.UI and ns.UI.StatusText and ns.UI.StatusText()
-        ns.Print(L.DEBUG_RECIPE:format(tostring(ns.selectedID), tostring(ns.professionKey), tostring(shown or ns.status)))
+        ns.Print(L.DEBUG_RECIPE:format(tostring(ns.selectedID), tostring(ns.professionKey),
+            tostring(computed or shown or ns.status)))
+        if computed and shown and shown ~= computed then ns.Print(L.DEBUG_STATUS_SHOWN:format(shown)) end
+        -- The status says that a confirmation is missing, not which one.
+        -- Keep the two independent observations visible in /cab debug.
+        -- "received" is a cumulative increase, not current stock.
+        local pending = ns.job and ns.job.pending
+        if pending then
+            ns.Print(("recipeID=%d itemID=%d successes=%d/%d received=%d/%d credited=%d stopped=%s timeout=%s open=%d failed=%d reopened=%s"):format(
+                pending.recipeID, pending.itemID, pending.successes, pending.requested,
+                pending.received, pending.expected, pending.credited,
+                tostring(pending.stopped == true), tostring(pending.notifiedTimeout == true),
+                tonumber(pending.openCount) or 0, tonumber(pending.failures) or 0, tostring(pending.reopened == true)))
+        end
+        -- The last craft batches, event by event, while the add-on stays loaded.
+        if ns.CraftTrace and ns.CraftTrace.DebugLines then
+            local ok, lines = pcall(ns.CraftTrace.DebugLines)
+            if ok and type(lines) == "table" then
+                for _, line in ipairs(lines) do ns.Print(line) end
+            end
+        end
         local key = ns.API.GetProfessionKey() or ns.professionKey
         local parent = ns.API.GetProfessionParentKey and ns.API.GetProfessionParentKey(key) or key
         local function count(entries)
@@ -1794,6 +2435,18 @@ SlashCmdList.CRAFTAUTOBUY = function(message)
         end
         -- A partial read succeeds without an error: keep its reason visible.
         if ns.scanError then ns.Print(ns.scanError) elseif partialScan then ns.Print(L.LOADING_REAGENTS) end
+        -- What the client lists as unlearned for the open profession, in any mode.
+        if ns.NativeRecipeFilter then
+            for _, line in ipairs(ns.NativeRecipeFilter.DebugLines()) do ns.Print(line) end
+        end
+        if ns.Merchant.PurchaseDiagnostic then
+            local outside, reserved, item = ns.Merchant.PurchaseDiagnostic()
+            if outside then ns.Print(L.DEBUG_PURCHASES:format(outside, reserved, item)) end
+        end
+        if ns.Merchant.NativeDiagnostic then
+            local serial, id, result = ns.Merchant.NativeDiagnostic()
+            if serial then ns.Print(L.DEBUG_NATIVE:format(serial, tostring(id), result)) end
+        end
     elseif command == "vendor" and tonumber(arg) then
         local id = tonumber(arg)
         if validVendorItemID(id) then

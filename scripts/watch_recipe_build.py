@@ -278,6 +278,8 @@ def watch_build(state_dir, version, config, regions, checked, baseline, get_cata
             raise Pending("Wago has not listed this live wowf build configuration yet")
         if configs != {config}:
             raise Pending("Wago lists multiple configurations of this version; its CSVs select by version only")
+        if version in gen.PATCH_CONFIGS and gen.PATCH_CONFIGS[version] != config:
+            raise Pending("This version has a different pinned Blizzard configuration")
         rows = get_reference()
         with TemporaryDirectory(dir=directory, prefix="stage-") as stage:
             exports = Path(stage) / "exports"
@@ -288,12 +290,14 @@ def watch_build(state_dir, version, config, regions, checked, baseline, get_cata
             result = "changed" if changed else "identical"
             matches_build_pins = None
             accepted = gen.accepts_build(version)
-            if accepted or version in (gen.VERSION, gen.LATEST_VERSION, *gen.COMPATIBLE_VERSIONS):
+            if accepted or version in (gen.VERSION, *gen.PATCH_CONFIGS, *gen.COMPATIBLE_VERSIONS):
                 pins = gen.source_hashes(version)
                 matches_build_pins = all(data["sha256"] == pins[table] for table, data in sources.items())
             if matches_build_pins and accepted:
                 next_step = (f"These exports match the pins for this build. The local index requires "
                              f"interface {gen.INTERFACE} at runtime.")
+            elif matches_build_pins:
+                next_step = f"Confirm client interface {gen.INTERFACE} separately. The DB2 pins match this build."
             elif matches_build_pins is False:
                 next_step = "Review these exports against the pins for this build before using the captured recipe data."
             elif changed:

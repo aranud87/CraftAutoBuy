@@ -13,7 +13,7 @@
 ## Notes-zhCN: 计入商人材料的可制造数量、按需购买和中间材料制造。
 ## Notes-zhTW: 計入商人材料的可製造數量、按需購買與中間材料製造。
 ## Author: aranud87
-## Version: 1.5.4
+## Version: 1.7.2
 ## X-Website: https://github.com/aranud87/CraftAutoBuy
 ## X-License: MIT
 ## SavedVariablesPerCharacter: CraftAutoBuyDB
@@ -42,8 +42,10 @@ StockView.lua
 StockInventory.lua
 Stock.lua
 Merchant.lua
+Basket.lua
 BankTransfer.lua
 BankTransferAPI.lua
+CraftTrace.lua
 Core.lua
 Bootstrap.lua
 BootstrapUI.lua
@@ -55,6 +57,8 @@ StockUI.lua
 NativeSearchViewport.lua
 NativeUI.lua
 NativeCraft.lua
+NativeRecipeFilter.lua
 Settings.lua
+BasketUI.lua
 Transmutations.lua
 BankTransferUI.lua

@@ -139,7 +139,8 @@ local function tooltip(owner, title, text)
     GameTooltip:Show()
 end
 
-local function tooltipHide()
+local function tooltipHide(owner)
+    if owner and GameTooltip and GameTooltip.IsOwned and not GameTooltip:IsOwned(owner) then return end
     tooltipOwner = nil
     if GameTooltip then GameTooltip:Hide() end
 end
@@ -195,6 +196,7 @@ end
 
 local function blockingQuoteReason(quote)
     if not quote or quote.canBuy then return nil end
+    if quote.nativeReason then return quote.nativeReason end
     -- A timed-out order blocks purchases at every merchant, open or closed.
     if quote.unconfirmed and ns.Merchant.HasUnconfirmedOrder and ns.Merchant.HasUnconfirmedOrder() then
         return L.PURCHASE_STILL_UNCONFIRMED
@@ -361,7 +363,15 @@ local function restingJobStatus(job, needsBuy)
     return unconfirmed and L.PURCHASE_UNCONFIRMED_READY_CLICK or L.PROJECT_RESUME_CLICK
 end
 
-local function actionTooltip(button, defaultHelp)
+local function costTooltip(button)
+    tooltip(button, "CraftAutoBuy", UI.CostSummary(button.quote, nil, button.plan))
+end
+
+local function actionTooltip(button)
+    if button.choiceRequired then
+        tooltip(button, L.ACTION_CRAFT, L.CHOOSE_QUANTITY_AGAIN)
+        return
+    end
     local function addCost(lines)
         if not button.costQuote then return end
         if button.costReason then lines[#lines + 1] = button.costReason end
@@ -375,7 +385,10 @@ local function actionTooltip(button, defaultHelp)
         return
     end
     local lines = {button.partialPurchase and L.ACTION_BUY_HERE_HELP or button.actionIntent == "buy" and L.ACTION_BUY_HELP
-        or button.actionIntent == "craft" and L.ACTION_CRAFT_HELP or defaultHelp}
+        or button.actionIntent == "craft" and L.ACTION_CRAFT_HELP or L.CATALOG_BUY_HELP}
+    if button.actionIntent == "buy" and button.clickContext then
+        lines[#lines + 1] = L.BUY_FOR_CRAFTS:format(button.clickContext.quantity)
+    end
     if button.actionIntent == "craft" and button.clickContext and button.clickContext.nextStep then
         lines[#lines + 1] = button.clickContext.nextStep
     end
@@ -532,6 +545,11 @@ function UI.Install()
     panel:SetFrameLevel(book:GetFrameLevel() + 5)
     panel.Background = texture(panel, "Profession-Background-Template2")
     panel:Hide()
+    -- A batch can end on a different page. Opening this one again is
+    -- not a visible Stop -> Create transition. Keep actual click holds.
+    panel:HookScript("OnHide", function()
+        if widgets.craft then widgets.craft.cabHadStop = nil end
+    end)
     panel.RecipeRows, panel.CategoryRows, panel.ReagentButtons = rows, categories, reagents
 
     -- Use the book's free header strip for search and filters. The section
@@ -696,7 +714,8 @@ function UI.Install()
     widgets.costHit:SetPoint("TOPLEFT", detail, "TOPLEFT", 20, -374)
     widgets.costHit:SetSize(302, 44)
     widgets.costHit:EnableMouse(true)
-    widgets.costHit:SetScript("OnEnter", function(self) tooltip(self, "CraftAutoBuy", UI.CostSummary(self.quote, nil, self.plan)) end)
+    widgets.costHit:SetScript("OnEnter", costTooltip)
+    widgets.costHit:HookScript("OnHide", function(self) ns.ActionButtons.RefreshTooltip(self) end)
     widgets.costHit:SetScript("OnLeave", tooltipHide)
     widgets.status = label(detail, "GameFontHighlight", 20, -420, 302, 48)
     widgets.statusHit = CreateFrame("Frame", nil, detail)
@@ -764,21 +783,35 @@ function UI.Install()
     widgets.quantity:SetNumeric(true)
     widgets.quantity:SetMaxLetters(4)
     widgets.quantity:SetJustifyH("CENTER")
-    widgets.quantity:SetScript("OnEnterPressed", function(self) ns.SetQuantity(self:GetText()); self:ClearFocus() end)
+    widgets.quantity:SetScript("OnEnterPressed", function(self)
+        if self.choiceID then
+            if not ns.ActionButtons.SubmitChoice(self, 1000) then return end
+        else ns.SetQuantity(self:GetText()) end
+        self:ClearFocus()
+    end)
     widgets.quantity:SetScript("OnEscapePressed", function(self) self:ClearFocus(); UI.Render() end)
     widgets.quantity:SetScript("OnEditFocusLost", function(self)
+        if self.choiceID then
+            self.typedChoice = nil
+            self:SetText("")
+            return
+        end
         ns.SetQuantity(self:GetText())
         -- The render of that commit skips a box that still reports the focus,
         -- as the client does while the focus moves to another box, and a
         -- refused commit renders nothing: show the settled quantity here.
         self:SetText(tostring(ns.job and ns.job.remaining or ns.quantity or 1))
     end)
-    widgets.quantity:SetScript("OnTextChanged", function(self, userInput) if userInput then ns.SetQuantity(self:GetText()) end end)
+    widgets.quantity:SetScript("OnTextChanged", function(self, userInput)
+        if self.choiceID then ns.ActionButtons.ReadChoice(self, userInput)
+        elseif userInput then ns.SetQuantity(self:GetText()) end
+    end)
     widgets.increase = button(nil, panel, "+", 18, 375, -482, function()
         widgets.quantity:ClearFocus()
         ns.SetQuantity((ns.job and ns.job.remaining or ns.quantity or 1) + 1)
     end)
     widgets.craft = button("CraftAutoBuyCreateButton", panel, ns.ActionButtons.CraftText(1), 188, 459, -482, function(self)
+        if not ns.ActionButtons.AllowAction(self) then return end
         local purchaseOnly, needsVerification, intent, rendered = self.purchaseOnly, self.needsVerification, self.actionIntent, self.clickContext
         widgets.quantity:ClearFocus()
         if needsVerification then
@@ -786,10 +819,10 @@ function UI.Install()
             return
         end
         ns.Start(purchaseOnly == true, intent ~= "buy", intent, rendered)
+        ns.ActionButtons.ActionSubmitted()
     end)
-    widgets.craft:SetScript("OnEnter", function(self)
-        actionTooltip(self, L.CATALOG_BUY_HELP)
-    end)
+    ns.ActionButtons.BindAction(widgets.craft)
+    widgets.craft:SetScript("OnEnter", actionTooltip)
     widgets.craft:SetScript("OnLeave", tooltipHide)
     if widgets.craft.SetMotionScriptsWhileDisabled then
         widgets.craft:SetMotionScriptsWhileDisabled(true)
@@ -798,11 +831,11 @@ function UI.Install()
     widgets.cancel = button("CraftAutoBuyCancelButton", panel, L.CANCEL, 188, 459, -482, nil,
         "UIPanelButtonTemplate,InsecureActionButtonTemplate")
     ns.ActionButtons.BindCancel(widgets.cancel)
-    widgets.cancel:SetScript("OnEnter", function(self)
-        local casting = ns.job and ns.job.pending
-        tooltip(self, casting and L.STOP_BATCH or L.CANCEL,
-            casting and L.STOP_BATCH_HELP or L.CANCEL_OPERATION_HELP)
+    -- ActionButtons redraws this text while the pointer rests on the button.
+    ns.ActionButtons.BindCancelTooltip(widgets.cancel, function(self, title, lines)
+        tooltip(self, title, table.concat(lines, "\n\n"))
     end)
+    widgets.cancel:SetScript("OnEnter", function(self) ns.ActionButtons.ShowCancelTooltip(self) end)
     widgets.cancel:SetScript("OnLeave", tooltipHide)
     widgets.cancel:Hide()
     widgets.openProfession = button("CraftAutoBuyOpenProfessionButton", panel, L.CATALOG_VERIFY,
@@ -1276,12 +1309,14 @@ function UI.Render()
     renderOutput(recipe)
     detailBackground(key)
     local count, crafts = ns.maxCrafts or 0, job and job.remaining or ns.quantity or 1
-    if not widgets.quantity:HasFocus() then widgets.quantity:SetText(tostring(crafts)) end
+    local choice = recipe and ns.QuantityChoiceRequired and ns.QuantityChoiceRequired(id, key)
+    ns.ActionButtons.RequireQuantity(widgets.quantity, choice and id or nil, choice and key or nil)
+    if not choice and not widgets.quantity:HasFocus() then widgets.quantity:SetText(tostring(crafts)) end
     local canEdit = recipe ~= nil and ns.CanEditQuantity() and not ns.pendingStart and not ns.bankConfirmation
     local pausedInfeasible = job and canEdit and ns.plan and not ns.plan.craftable
     widgets.quantity:SetEnabled(canEdit)
-    widgets.decrease:SetEnabled(canEdit and crafts > 1)
-    widgets.increase:SetEnabled(canEdit and crafts < 1000)
+    widgets.decrease:SetEnabled(canEdit and not choice and crafts > 1)
+    widgets.increase:SetEnabled(canEdit and not choice and crafts < 1000)
     local needsBuy = recipe and ns.plan and next(ns.plan.purchases or {}) ~= nil
     local bankMessage, bankAllowed, alternativePlan, bankQuote, bankReason, prebuy
     -- A failed plan's partial withdrawals cannot make it craftable: never ask
@@ -1306,7 +1341,7 @@ function UI.Render()
     widgets.craft.requirementKind = requirementKind
     local actionPlan = bankAllowed and alternativePlan or ns.plan
     widgets.craft.actionIntent = actionPlan and next(actionPlan.purchases or {}) and "buy" or "craft"
-    local clickContext = ns.ActionButtons.ClickContext(id, key, crafts, actionPlan, recipes, actionQuote)
+    local clickContext = ns.ActionButtons.ClickContext(id, key, crafts, actionPlan, recipes, actionQuote, ns.plan)
     widgets.craft.clickContext = clickContext
     widgets.craft.craftQuantity = clickContext.batchCount or crafts
     widgets.craft.costQuote = not bankMessage and not pausedInfeasible and ns.quote or nil
@@ -1323,9 +1358,10 @@ function UI.Render()
             widgets.craft.costReason = L.OPEN_MERCHANT_NEEDED
         end
     end
-    local needsVerification = requirementKind == "unverified"
+    local needsVerification = not choice and requirementKind == "unverified"
     if needsVerification then widgets.craft.costQuote, widgets.craft.costReason = nil, nil end
     widgets.craft.needsVerification = needsVerification
+    widgets.craft.choiceRequired = choice
     UI.FitActionButton(widgets.createAll, L.MAX_QUANTITY, 64, 40)
     local actionLeft = 403 + widgets.createAll:GetWidth() + 12
     local actionWidth = 647 - actionLeft
@@ -1334,19 +1370,20 @@ function UI.Render()
         control:SetPoint("TOPLEFT", panel, "TOPLEFT", actionLeft, -482)
     end
     UI.FitActionButton(widgets.craft,
-        partialPurchase and L.ACTION_BUY_HERE or widgets.craft.actionIntent == "buy" and L.ACTION_BUY or ns.ActionButtons.CraftText(widgets.craft.craftQuantity), actionWidth)
+        choice and L.ACTION_CRAFT or partialPurchase and L.ACTION_BUY_HERE or widgets.craft.actionIntent == "buy" and L.ACTION_BUY or ns.ActionButtons.CraftText(widgets.craft.craftQuantity), actionWidth)
     UI.FitActionButton(widgets.openProfession, L.CATALOG_VERIFY, actionWidth)
     local canCraft = recipe ~= nil and ns.plan and ns.plan.craftable and ready and craftReady and idle or false
-    if needsVerification then
+    if needsVerification or choice then
         canCraft = false
     end
     widgets.craft:SetEnabled(canCraft)
     -- Selecting the maximum is never an authorization to spend. Its resulting
     -- quote and enablement belong to the primary action after the quantity edit.
     ns.readinessAllPlan = nil
-    widgets.createAll:SetEnabled(canEdit and count > 0 or false)
+    widgets.createAll:SetEnabled(canEdit and not choice and count > 0 or false)
     local canCancel = not idle
     widgets.createAll:Show()
+    ns.ActionButtons.TrackStop(widgets.craft, widgets.cancel, canCancel and job and job.pending)
     widgets.craft:SetShown(not canCancel and not needsVerification)
     local openingSpell = needsVerification and ns.API.GetProfessionOpenSpell
         and ns.API.GetProfessionOpenSpell(key)
@@ -1355,12 +1392,12 @@ function UI.Render()
     UI.FitActionButton(widgets.cancel, job and job.pending and L.STOP_BATCH or L.CANCEL, actionWidth)
     widgets.cancel:SetShown(canCancel)
     widgets.cancel:SetEnabled(canCancel)
-    local transferState=renderBankTransfer(recipe,id,key,crafts)
+    local transferState=renderBankTransfer(recipe,id,key,not choice and crafts or nil)
     local cooldownShift = renderCooldown(recipe, id)
     renderReagents(recipe, recipes, id, crafts, (transferState and 206 or 238) - cooldownShift, cooldownShift)
     -- The cost next to the reagents describes the displayed bank-aware plan.
     -- The action tooltip prices its separate alternative before confirmation.
-    local quote = recipe and not pausedInfeasible and ns.quote or nil
+    local quote = recipe and not choice and not pausedInfeasible and ns.quote or nil
     widgets.costHit.quote, widgets.costHit.plan = quote, ns.plan
     local cost = ""
     if quote then
@@ -1381,7 +1418,12 @@ function UI.Render()
     if recipe then
         -- Keep operation messages while work is in flight. Once idle, derive
         -- instructions from the same live conditions that enable the button.
-        if not idle then status = ns.status or ""
+        -- A batch that no longer runs derives its message from live state too.
+        if not idle then
+            local pendingStatus, pendingDetail
+            if ns.PendingCraftStatus then pendingStatus, pendingDetail = ns.PendingCraftStatus() end
+            status = pendingStatus or ns.status or ""
+            if pendingDetail then statusDetail = status .. "\n\n" .. pendingDetail end
         elseif ns.plan and not ns.plan.craftable then
             status = L.PLAN_UNAVAILABLE
             if pausedInfeasible then
@@ -1442,7 +1484,9 @@ function UI.Render()
         end
         if requirementReason and status == requirementReason then status = requirementText(status, requirementKind) end
     end
-    if transferState and transferState.status then
+    if choice and idle then
+        status, statusDetail = L.CHOOSE_QUANTITY_AGAIN, L.CHOOSE_QUANTITY_AGAIN
+    elseif transferState and transferState.status then
         status=transferState.status
         statusDetail=transferState.statusDetail or status
     end
@@ -1452,6 +1496,8 @@ function UI.Render()
     end
     widgets.status:SetText(status)
     widgets.statusDetail = statusDetail
+    ns.ActionButtons.RefreshTooltip(widgets.craft, actionTooltip)
+    ns.ActionButtons.RefreshTooltip(widgets.costHit, costTooltip)
     -- Station proximity has no event: Core polls it against what is displayed.
     if ns.NoteRenderedReadiness then ns.NoteRenderedReadiness() end
     rendering = false
