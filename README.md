@@ -3,7 +3,7 @@
 **[Download on CurseForge / Télécharger sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 Crafting planner and inventory overview for **World of Warcraft: Forever**.
-Version **1.7.2** supports Forever 1.60.1 build **71427** (interface **16001**).
+Version **1.7.3** supports Forever 1.60.1 build **71427** (interface **16001**).
 Browse unlearned recipes, shop across merchant pages in one basket and
 resume an interrupted batch after checking the remaining quantity.
 CraftAutoBuy does not automatically start another crafting batch. If a
@@ -14,6 +14,12 @@ when the game ends the batch, the queue is empty and the counts agree.
 Free some space, review the remaining quantity and click **Craft** to resume.
 If you abandoned an uncertain batch and the number is blank, type a new
 quantity between the arrows and press **Enter**.
+
+**Merchant discounts.** The basket and recipe purchases now account for
+rounding across packs. A merchant can display 23 copper per five waters
+and charge 90 for twenty. CAB keeps the approved quote as a ceiling and
+checks the delivery and debit before accepting a lower total. If the
+discount is ambiguous, CAB can order one pack at a time.
 
 **Merchant purchases.** If only two vials fit in your bags and the
 merchant refuses a pack of five, you can still buy water that fits in its
@@ -149,7 +155,7 @@ for CAB to read the slot again.
 **[Téléchargement et mises à jour sur CurseForge](https://www.curseforge.com/wow/addons/craftautobuy)**
 
 CraftAutoBuy facilite la préparation des crafts et la consultation du stock
-dans **World of Warcraft: Forever**. La version stable **1.7.2** prend en
+dans **World of Warcraft: Forever**. La version **1.7.3** prend en
 charge le build **71427** de Forever 1.60.1 (interface **16001**). Votre
 catalogue reste visible pendant que CAB actualise en arrière-plan vos
 recettes apprises et leurs composants. Les connexions suivantes réutilisent
@@ -160,6 +166,12 @@ quand le jeu signale la fin du lot, que la file est vide et que les comptes
 concordent. Libérez de la place, vérifiez la quantité restante et cliquez sur
 **Créer** pour reprendre. Si la quantité reste vide après un abandon incertain,
 tapez le nombre voulu entre les flèches et validez avec **Entrée**.
+
+**Remises chez le marchand.** Le panier et les achats depuis une recette
+tiennent compte des arrondis sur plusieurs paquets. Le marchand peut afficher
+23 cuivres les cinq eaux et en facturer 90 pour vingt. CAB garde le devis
+accepté comme plafond et vérifie la livraison et le débit avant de valider
+un montant réduit. En cas de doute, CAB peut acheter paquet par paquet.
 
 **Achats chez le marchand.** Si le marchand refuse cinq fioles alors
 que vous ne pouvez en ranger que deux, vous pouvez encore acheter de l’eau

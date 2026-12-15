@@ -94,6 +94,57 @@ local function finiteNumber(value)
         and value == value and value > -math.huge and value < math.huge
 end
 
+-- A merchant displays an integer pack price, but may discount the whole
+-- transaction before rounding. E.g. 25 copper at 90% displays 23 per pack,
+-- yet two packs cost 45 and four cost 90. Never infer a discount from a
+-- short debit. Plan before sending, using only the item and the live offer.
+-- If the displayed price cannot be related to the reference pack, keep the
+-- normal stack size at ordinary merchants. Split fractional unit prices and
+-- offers where a friendly vendor might discount the total. Reputation never
+-- supplies a rate or authorizes a payment.
+local function unpricedLot(pack, price, quantity)
+    if price % pack ~= 0 then return pack end
+    if UnitReaction then
+        local ok, standing = pcall(UnitReaction, "npc", "player")
+        if not ok or not finiteNumber(standing) or standing >= 5 then return pack end
+    end
+    return quantity
+end
+
+-- Hundredths of copper per pack, false for ambiguous rates, nil if unknown.
+local function scaledPackCost(id, pack, price)
+    local prices = ns.VendorPacks and ns.VendorPacks[pack]
+    local base = prices and prices[id]
+    if not base then return nil end
+    local scaled
+    -- Check possible 5-point discounts with integer arithmetic. Both
+    -- rounding to nearest and up are consistent with an observed half.
+    for rate = 100, 80, -5 do
+        local value = base * rate
+        if math.floor((value + 50) / 100) == price or math.ceil(value / 100) == price then
+            if scaled then return false end
+            scaled = value
+        end
+    end
+    return scaled
+end
+
+local function planLot(id, pack, price, quantity)
+    if quantity <= pack then return quantity end
+    local scaled = scaledPackCost(id, pack, price)
+    if scaled == nil then return unpricedLot(pack, price, quantity) end
+    if not scaled or scaled > price * 100 then return pack end
+    if scaled == price * 100 then return quantity end
+    if recipeDebt > 0 or natives[1] then return pack end
+    -- Use only groups with an integral total. Never guess which way the
+    -- server rounds a fractional aggregate. One final pack uses its own price.
+    local group = 2
+    while group <= 20 and (scaled * group) % 100 ~= 0 do group = group + 1 end
+    local packs = math.floor(quantity / pack / group) * group
+    if packs == 0 then return pack end
+    return packs * pack, scaled * packs / 100
+end
+
 local function accountRecipes(money)
     if not finiteNumber(money) then return end
     if recipeBalance and money < recipeBalance then
@@ -112,8 +163,9 @@ local function rememberOrder(order)
     -- And what was seen of its payment (see lotPaid): the copper paid since
     -- the send and the last balance read. After /reload the count alone never
     -- settles it.
-    if order.needsPayment or order.moreOfItem then
+    if order.needsPayment or order.checkRecipePayment then
         if order.needsPayment then saved.basket = true else saved.moreOfItem = true end
+        if order.paymentConflict then saved.paymentConflict = true end
         if (order.recipeReserve or 0) > 0 then saved.recipeReserve = order.recipeReserve end
         saved.debited = finiteNumber(order.debited) and order.debited or 0
         if finiteNumber(order.lastMoney) then saved.lastMoney = order.lastMoney end
@@ -145,7 +197,7 @@ local function settleLot(lot, outcome)
     if outcome == "confirmed" then
         line.inflight = math.max(0, line.inflight - quantity)
         line.confirmed = line.confirmed + quantity
-        order.confirmedCost = order.confirmedCost + cost
+        order.confirmedCost = order.confirmedCost + (lot.paidCost or cost)
     elseif outcome == "uncertain" then
         line.inflight = math.max(0, line.inflight - quantity)
         line.uncertain = line.uncertain + quantity
@@ -154,7 +206,7 @@ local function settleLot(lot, outcome)
         line.uncertain = math.max(0, line.uncertain - quantity)
         line.confirmed = line.confirmed + quantity
         order.uncertainCost = math.max(0, order.uncertainCost - cost)
-        order.confirmedCost = order.confirmedCost + cost
+        order.confirmedCost = order.confirmedCost + (lot.paidCost or cost)
     elseif outcome == "released" then
         line.uncertain = math.max(0, line.uncertain - quantity)
         line.released = line.released + quantity
@@ -173,6 +225,7 @@ function Merchant.RestoreOrder()
     end
     if saved.expected < saved.quantity then rememberOrder(nil); return end
     unconfirmedOrder = {itemID=saved.itemID, expected=saved.expected, quantity=saved.quantity, cost=saved.cost}
+    unconfirmedOrder.paymentConflict = saved.paymentConflict == true
     -- Only a consistent basket allowance is kept; anything else falls back
     -- to the plain rule (the whole lot above the count at the send).
     local baseline, low = saved.baseline, saved.low
@@ -187,7 +240,7 @@ function Merchant.RestoreOrder()
     -- and a lot that landed during the reload stays to check.
     if saved.moreOfItem == true and not saved.basket and not saved.baseline and not saved.low then
         local lot = unconfirmedOrder
-        lot.moreOfItem, lot.restored = true, true
+        lot.checkRecipePayment, lot.restored = true, true
         if finiteNumber(saved.debited) and saved.debited >= 0 then lot.debited = saved.debited end
         if finiteNumber(saved.lastMoney) and saved.lastMoney >= 0 then lot.lastMoney = saved.lastMoney end
         if finiteNumber(saved.recipeReserve) and saved.recipeReserve > 0 then lot.recipeReserve = saved.recipeReserve end
@@ -270,6 +323,12 @@ local function observeMoney(order, money)
     if order.restored and IsLoggedIn and not IsLoggedIn() then return false end
     local last = finiteNumber(order.lastMoney) and order.lastMoney or nil
     if last == money then return false end
+    -- For a discounted lot, never pool unrelated changes to reach either
+    -- candidate (e.g. 90 for the item and 2 elsewhere would add up to 92).
+    if order.roundedCost and (not last or (order.debited or 0) ~= 0
+        or (last - money ~= order.roundedCost and last - money ~= order.cost)) then
+        order.paymentConflict = true
+    end
     if last and money < last then
         local decrease = last - money
         local withheld = math.min(decrease, order.recipeReserve or 0)
@@ -279,7 +338,7 @@ local function observeMoney(order, money)
         -- repair) plus incoming goods must not by itself launch the next lot.
         local singleOutside = order.native and natives[1] == order and not natives[2]
             and not order.owedBy and not pending and not unconfirmedOrder
-        local singleCAB = (order.needsPayment or order.moreOfItem) and not order.nativesNoted and not natives[1]
+        local singleCAB = (order.needsPayment or order.checkRecipePayment) and not order.nativesNoted and not natives[1]
         if (singleOutside or singleCAB) and finiteNumber(order.cost)
             and (order.debited or 0) < order.cost and (order.debited or 0) + spend > order.cost then
             -- Overshoot is ambiguous. Start a new candidate payment at this
@@ -299,16 +358,13 @@ local function reserveRecipe(price, cash)
     recipeSerial, debtReviewAt = recipeSerial + 1, clock() + ACK_TIMEOUT
     for _, n in ipairs(natives) do
         observeMoney(n, cash)
+        if n.roundedCost then n.paymentConflict = true end
         n.recipeReserve = (n.recipeReserve or 0) + price
     end
 end
 
--- A basket lot also needs its payment: at least its price seen paid since
--- the send (observeMoney). The same item obtained elsewhere (mail, trade,
--- loot, another add-on) with no spend, or with a smaller one, never settles
--- the lot: it then times out and stays to check, so a second lot is never
--- sent while the first may still arrive. Non-final stacks of the same
--- reagent also check payment. Terminal recipe orders reserve any late debit.
+-- Full-price proof. A discounted debit must independently pass the exact
+-- price and inventory checks below. Never resubmit an unconfirmed lot.
 local function lotPaid(lot, money)
     if money == nil then money = GetMoney and GetMoney() end
     if observeMoney(lot, money) and (lot == pending or lot == unconfirmedOrder) then
@@ -320,12 +376,35 @@ local function lotPaid(lot, money)
     return lot.paid == true
 end
 
+local function watchRoundedCount(lot, count)
+    if lot.roundedCost and finiteNumber(count) then
+        if count > lot.expected or count < (lot.lastCount or lot.expected - lot.quantity) then
+            lot.paymentConflict = true
+        end
+        lot.lastCount = count
+    end
+end
+
 local function lotDelivered(lot, count)
-    -- Never auto-submit another stack of the same reagent on a bag gain
-    -- alone. The terminal order still allows a late debit, reserved above.
-    -- The payment is read first: every reading counts, even before the bags move.
-    local paid = not (lot.needsPayment or lot.moreOfItem) or lotPaid(lot)
-    return lotArrived(lot, count) and paid
+    -- Read payment even before the bags move. Ordinary terminal recipe
+    -- orders can still reserve a late debit instead of waiting for it.
+    watchRoundedCount(lot, count)
+    local paid = not (lot.needsPayment or lot.checkRecipePayment) or lotPaid(lot)
+    if not lotArrived(lot, count) or lot.paymentConflict then return false end
+    if paid then return true end
+    -- A discounted lot needs its exact intact delivery AND one matching
+    -- debit for this live order. The original ceiling stays spent, even
+    -- when the server charged less. No discount proof survives a reload.
+    if not lot.roundedCost or count ~= lot.expected or lot.low ~= lot.baseline
+        or lot.debited ~= lot.roundedCost or lot.serial ~= nativeSerial or natives[1] then return false end
+    if lot.recipeTracked then
+        -- accountRecipes already deducted the actual debit. Only release
+        -- this lot's rounding difference, never a previous recipe's reserve.
+        if recipeDebt ~= lot.cost - lot.roundedCost then return false end
+        recipeDebt = 0
+    end
+    lot.paidCost = lot.roundedCost
+    return true
 end
 
 local function reconcileUnconfirmedOrder()
@@ -1586,6 +1665,8 @@ local function basketTick(now)
         endBasket(L.BASKET_STOCK_LOW:format(name, count), {kind = "stock", value = name, count = count})
         return
     end
+    local roundedCost
+    quantity, roundedCost = planLot(line.itemID, stack, offer.price, quantity)
     local price = offer.price * quantity / stack
     local cash = GetMoney and GetMoney()
     if revoked() then return end
@@ -1603,6 +1684,7 @@ local function basketTick(now)
     if quote.totalCost > cash - recipeDebt then endBasket(L.RECIPE_DEBIT_WAIT); return end
     if (spaceRecheck[line.itemID] or 0) > clock() then endBasket(L.VERIFY_LAST_PURCHASE); return end
     pending = {itemID = line.itemID, expected = before + quantity, quantity = quantity, cost = price, recipeReserve = recipeDebt,
+        roundedCost = roundedCost, serial = nativeSerial,
         deadline = now + ACK_TIMEOUT, owner = "basket", order = order, line = line, baseline = before, low = before,
         needsPayment = true, lastMoney = cash, debited = 0}
     line.index = index
@@ -1834,17 +1916,23 @@ end
 -- Elapsed time never ends it: after ACK_TIMEOUT it is "late" and only
 -- /cab reconcile (or /reload, which forgets it) lifts it.
 local function nativeSettled(n)
-    if not finiteNumber(n.required) then return false end
+    if not finiteNumber(n.required) or n.paymentConflict then return false end
     -- An heirloom or a décor item never reaches the bags (and is never in a
     -- basket): its price alone ends it.
     if n.moneyOnly then return finiteNumber(n.debited) and n.debited >= n.required end
     if n.itemID == nil then return false end
     local count = itemCount(n.itemID)
     if not finiteNumber(count) then return false end
+    watchRoundedCount(n, count)
+    if n.paymentConflict then return false end
     if count < n.low then n.low = count end
     local target = orderTarget(n)
     if count < target or not finiteNumber(n.debited) then return false end
-    if n.pack then
+    if n.roundedCost and n.debited == n.roundedCost and count == n.expected
+        and n.serial == nativeSerial and not natives[2] and not pending and not unconfirmedOrder
+        and recipeDebt == 0 then
+        n.cost, n.required = n.roundedCost, n.roundedCost
+    elseif n.pack then
         -- Another addon may request a fraction of a vendor pack. Until
         -- delivery we reserve the full pack. Match the count AND its price,
         -- never just any amount between the minimum and the reservation.
@@ -2153,6 +2241,8 @@ function Merchant.Tick(now)
             if info.numAvailable > 0 then quantity = math.min(quantity, info.numAvailable) end
             quantity = math.floor(quantity / info.stackCount) * info.stackCount
             if quantity <= 0 then halt(L.MERCHANT_STOCK_INSUFFICIENT); return end
+            local roundedCost
+            quantity, roundedCost = planLot(request.itemID, info.stackCount, info.price, quantity)
             local price = info.price * quantity / info.stackCount
             -- Match the native merchant UI: only an explicit false is a veto.
             -- An absent answer is not evidence of insufficient funds; the live
@@ -2205,8 +2295,9 @@ function Merchant.Tick(now)
             if recentSpaceRefusal(quote.purchaseQuantities) then halt(L.VERIFY_LAST_PURCHASE); return end
             reserveRecipe(price, cash)
             pending = {itemID=request.itemID, expected=count + quantity, quantity=quantity, cost=price,
-                deadline=now + ACK_TIMEOUT, recipeTracked=true, moreOfItem=remaining > quantity}
-            if pending.moreOfItem then
+                deadline=now + ACK_TIMEOUT, recipeTracked=true, roundedCost=roundedCost, serial=nativeSerial,
+                checkRecipePayment=remaining > quantity or roundedCost ~= nil}
+            if pending.checkRecipePayment then
                 pending.lastMoney, pending.recipeReserve = cash, recipeDebt - price
             end
             rememberOrder(pending)
@@ -2242,7 +2333,7 @@ end
 -- of the same item (or of an unnamed one), awaited, could be settled by that
 -- purchase: it is left to the timeout (to check), and proven only by the
 -- chain - that purchase settled behind it, the only one noted meanwhile.
-local function noteNativePurchase(itemID, units, cost, moneyOnly, possible, pack)
+local function noteNativePurchase(itemID, units, cost, moneyOnly, possible, pack, roundedCost)
     local money = GetMoney and GetMoney()
     -- Its payment is watched from the balance read before the call (a client
     -- that deducts the price inside the call would hide it otherwise).
@@ -2275,6 +2366,7 @@ local function noteNativePurchase(itemID, units, cost, moneyOnly, possible, pack
     if unconfirmedOrder ~= pending then consider(unconfirmedOrder) end
     for _, earlier in ipairs(natives) do
         consider(earlier)
+        if earlier.roundedCost then earlier.paymentConflict = true end
         if earlier.pack then earlier.competing = true end
     end
     local n = {at = clock(), native = true, debited = 0, lastMoney = finiteNumber(before) and before or nil,
@@ -2295,9 +2387,17 @@ local function noteNativePurchase(itemID, units, cost, moneyOnly, possible, pack
         n.cost, n.required = cost, owed + cost
         if owed > 0 then n.owedBy, n.owedAmount = owedBy, owed end
     end
+    if roundedCost and n.expected and n.lastMoney and not natives[1] and not pending
+        and not unconfirmedOrder and recipeDebt == 0 then
+        n.roundedCost, n.serial = roundedCost, nativeSerial
+    end
     natives[#natives + 1] = n
     lastNative.order = n
     local lot = pending or unconfirmedOrder
+    if lot and lot.roundedCost then
+        lot.paymentConflict = true
+        rememberOrder(lot)
+    end
     if lot and lot.needsPayment then
         lot.nativesNoted = (lot.nativesNoted or 0) + 1
         rememberOrder(lot)
@@ -2379,7 +2479,7 @@ local function onBuyMerchantItem(index, quantity)
     -- Without a quantity the client buys one pack (MerchantFrame.lua,
     -- MerchantFrame_ConfirmExtendedItemCost: numToPurchase or stackCount).
     local units = wholeCount(quantity == nil and stack or quantity)
-    local cost, pack, minimum
+    local cost, pack, minimum, roundedCost
     if units and wholeCount(stack) and info and finiteNumber(info.price) and info.price >= 0 then
         cost = info.price * units / stack
         if pricedInfo(info) and units % stack ~= 0 then
@@ -2390,6 +2490,16 @@ local function onBuyMerchantItem(index, quantity)
     end
     local named = wholeID(itemID) and itemID or nil
     local moneyOnly = named ~= nil and untrackedItem(named)
+    if named and not moneyOnly and not pack and cost and pricedInfo(info) and units > stack then
+        local scaled = scaledPackCost(named, stack, info.price)
+        if scaled and scaled < info.price * 100 then
+            local total = scaled * (units / stack)
+            -- A player with 91 copper can buy four 23-copper packs for 90.
+            -- A lower bound avoids declaring a possible purchase refused.
+            minimum = math.floor(total / 100)
+            if total % 100 == 0 then roundedCost = minimum end
+        end
+    end
     local ok, refusal, partial = pcall(impossibleOrder, named, units, pricedInfo(info) and (minimum or cost) or nil, moneyOnly)
     if ok and refusal then
         recordNative(named, refusal)
@@ -2401,7 +2511,7 @@ local function onBuyMerchantItem(index, quantity)
         return
     end
     recordNative(named, "pending")
-    noteNativePurchase(named, units, cost, moneyOnly, nil, pack)
+    noteNativePurchase(named, units, cost, moneyOnly, nil, pack, roundedCost)
 end
 
 -- Both layouts are possible at post-hook time. Match the entire list,

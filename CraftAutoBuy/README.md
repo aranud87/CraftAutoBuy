@@ -1,6 +1,13 @@
 # CraftAutoBuy
 
-**Version stable 1.7.2 pour WoW Forever 1.60.1, build 71427.**
+**Version 1.7.3 pour WoW Forever 1.60.1, build 71427.**
+
+Le panier et les achats depuis une recette tiennent compte de l’arrondi
+des remises du marchand. Par exemple, il peut afficher 23 cuivres les cinq
+eaux et en facturer 90 pour vingt. Le devis accepté reste le plafond. CAB
+vérifie la quantité reçue et le débit avant de valider un montant réduit.
+En cas de doute, il peut acheter paquet par paquet. Si un achat reste
+à vérifier, contrôle tes sacs et ton argent avant de saisir `/cab reconcile`.
 
 Au premier lancement sur ce build, CAB actualise les recettes et leurs
 composants en arrière-plan, même si les fenêtres de métier restent fermées.
